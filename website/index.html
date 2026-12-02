@@ -9,11 +9,12 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
   <script src="downloads.js" defer></script>
+  <script src="albums.js" defer></script>
 </head>
 <body>
   <header class="shell mast">
     <a class="brand" href="./"><img src="icon.svg" alt="" width="34" height="34"> Velocear</a>
-    <nav aria-label="Site"><a href="#install">Install</a><a href="https://github.com/zeotyx/playlist-offline/releases">Releases ↗</a></nav>
+    <nav aria-label="Site"><a href="#music">Music</a><a href="#install">Install</a><a class="nav-download" href="#downloads">Download</a><a href="https://github.com/zeotyx/playlist-offline/releases">Releases ↗</a></nav>
   </header>
   <main class="shell">
     <section class="hero">
@@ -23,7 +24,42 @@
         <p class="intro">Find a playlist, save it to your library, and take the tracks you’ve downloaded with you. Open Now Playing for full-window lyrics and songwriting credits.</p>
         <a class="button" href="#downloads">Get Velocear <span aria-hidden="true">↓</span></a>
       </div>
-      <figure><img src="media/home-1280.png" alt="Velocear desktop Home screen with its glass search bar and rounded navigation dock" width="1280" height="900"></figure>
+    </section>
+    <section class="album-section" id="music" aria-labelledby="album-title">
+      <div class="album-stage">
+        <header class="album-heading">
+          <h2 id="album-title">From one record<br>to the next.</h2>
+          <p>Explore a few albums from Alex G’s catalog.</p>
+        </header>
+        <div class="album-window" tabindex="0" aria-label="Alex G album gallery">
+          <div class="album-rail">
+            <figure class="album">
+              <img src="https://cdn-images.dzcdn.net/images/cover/143ac23a8bcf5b0f5f9c22e2ee9d33f3/250x250-000000-80-0-0.jpg" width="250" height="250" alt="">
+              <figcaption><strong>Race</strong><span>Alex G</span></figcaption>
+            </figure>
+            <figure class="album">
+              <img src="https://cdn-images.dzcdn.net/images/cover/b7c93b5cb2cc6ccafa5e8c8143f83c7d/250x250-000000-80-0-0.jpg" width="250" height="250" alt="">
+              <figcaption><strong>Trick</strong><span>Alex G</span></figcaption>
+            </figure>
+            <figure class="album">
+              <img src="https://cdn-images.dzcdn.net/images/cover/bd612016620f4e4f65967a114630765e/250x250-000000-80-0-0.jpg" width="250" height="250" alt="">
+              <figcaption><strong>DSU</strong><span>Alex G</span></figcaption>
+            </figure>
+            <figure class="album">
+              <img src="https://cdn-images.dzcdn.net/images/cover/453424619554b7e4cef0dbe1a32c9adb/250x250-000000-80-0-0.jpg" width="250" height="250" alt="">
+              <figcaption><strong>House of Sugar</strong><span>Alex G</span></figcaption>
+            </figure>
+          </div>
+        </div>
+        <div class="album-meter" aria-hidden="true"><span></span></div>
+      </div>
+    </section>
+    <section class="product" aria-labelledby="product-title">
+      <div>
+        <h2 id="product-title">Your playlists, in one place.</h2>
+        <p>Preview a playlist before saving it. Build a play queue, follow timed lyrics, and see who wrote the song.</p>
+      </div>
+      <figure><img src="media/home-1280.png" alt="Velocear desktop Home screen with its glass search bar and rounded navigation dock" width="1280" height="900" loading="lazy"></figure>
     </section>
     <section id="downloads" aria-labelledby="download-title">
       <div class="section-head"><h2 id="download-title">Download</h2><p id="release-state" role="status">v1.1.0-beta.1 · Preview release</p></div>
