@@ -28,10 +28,13 @@ jobs:
           image="system-images;android-35;google_apis;x86_64"
           sdkmanager --install "$image" emulator platform-tools
           printf 'no\n' | avdmanager create avd --force --name velocear --package "$image"
-          nohup emulator -avd velocear -no-window -no-audio -no-snapshot -gpu swiftshader_indirect > /tmp/velocear-emulator.log 2>&1 &
-          timeout 240 adb wait-for-device || { tail -60 /tmp/velocear-emulator.log; exit 1; }
+          "$sdk/emulator/emulator" -accel-check
+          nohup "$sdk/emulator/emulator" -avd velocear -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -feature -Vulkan </dev/null > /tmp/velocear-emulator.log 2>&1 &
+          emulator_pid=$!
+          adb start-server
           for attempt in {1..120}; do
-            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then exit 0; fi
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then break; fi
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then exit 0; fi
             sleep 2
           done
           tail -30 /tmp/velocear-emulator.log
