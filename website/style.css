@@ -17,22 +17,27 @@ body{background:radial-gradient(ellipse at 50% 4%,#392356 0,transparent 36rem),v
 .album-window{margin-top:20px}.album-rail{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
 .album img{aspect-ratio:1;object-fit:cover;border-radius:6px;background:#3c294f;box-shadow:0 12px 25px #0f081945}
 .album figcaption{display:grid;gap:4px;padding-top:10px}.album figcaption span{color:var(--dim);font-size:.875rem}
-.album-foot{display:none}.album-meter{height:2px;background:#ffffff2e}.album-meter span{display:block;height:100%;background:#dfbaff;transform:scaleX(var(--progress));transform-origin:left}
-.album-section.is-animated{min-height:255svh}
-.is-animated .album-stage{position:sticky;top:0;height:100svh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
-.is-animated .album-window{position:relative;isolation:isolate;overflow:clip;perspective:760px;perspective-origin:50% 46%;margin-top:0}
-.is-animated .album-window::before,.is-animated .album-window::after{
-  content:"";position:absolute;bottom:0;left:50%;width:1px;height:53%;transform-origin:top;background:linear-gradient(transparent,#a286a866);pointer-events:none
-}
-.is-animated .album-window::before{transform:rotate(38deg)}.is-animated .album-window::after{transform:rotate(-38deg)}
-.is-animated .album-rail{position:absolute;inset:0;display:block;transform-style:preserve-3d}
-.is-animated .album{position:absolute;top:50%;left:50%;width:clamp(96px,22vw,226px);margin:0;transform:
-  translate(-50%,-50%) translate3d(var(--x),var(--y),var(--z)) rotateY(var(--angle));opacity:var(--visibility);backface-visibility:hidden
-}
-.is-animated .album-foot{display:grid;grid-template-columns:auto minmax(0,160px);gap:12px;align-items:center;font-size:.75rem;color:var(--dim);font-variant-numeric:tabular-nums}
 @media(max-width:600px){.album-rail{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .product{display:grid;grid-template-columns:.75fr 1.25fr;align-items:center;gap:30px;padding:64px 0}.product p{color:var(--dim);line-height:1.55}.product figure{border:1px solid var(--line);border-radius:20px;overflow:hidden}
 @media(max-width:700px){.hero{padding-block:58px 38px}.product{grid-template-columns:1fr;padding-block:38px}.mast nav{font-size:.78rem}.mast nav a:nth-child(2){display:none}}
 
 html{overflow-x:clip}
 .hero h1{letter-spacing:-.065em}
+
+
+/* The page moves as one document. Each section gives its artwork a little depth. */
+.scroll-scene{--scene-shift:0px;--scene-lift:0px;perspective:1050px}
+.has-scroll-motion .hero>div,
+.has-scroll-motion .album-heading,
+.has-scroll-motion .product>div,
+.has-scroll-motion .section-head,
+.has-scroll-motion .install>div{transform:translateY(var(--scene-shift))}
+.has-scroll-motion .album,
+.has-scroll-motion .product figure,
+.has-scroll-motion .phone{transform:translate3d(0,var(--scene-lift),0)}
+.has-scroll-motion .album:nth-child(even){transform:translate3d(0,calc(var(--scene-lift) * -.5),0)}
+.has-scroll-motion .product figure{transform:translate3d(0,var(--scene-lift),0) rotateY(var(--scene-turn,0deg))}
+.album-section{background:#211827}
+.album-stage{padding-block:clamp(32px,6vw,66px)}
+#downloads{padding-block:34px}
+@media(max-width:700px){.has-scroll-motion .product figure{transform:translateY(var(--scene-lift))}}
