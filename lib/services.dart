@@ -31,8 +31,8 @@ class Track {
 
 class Playlist {
   final String id, name;
-  final String? soundCloudUrl;
-  const Playlist(this.id, this.name, {this.soundCloudUrl});
+  final String? soundCloudUrl, artwork;
+  const Playlist(this.id, this.name, {this.soundCloudUrl, this.artwork});
   bool get isSoundCloud => soundCloudUrl != null;
 
   Uri get url =>
@@ -153,11 +153,16 @@ class Spotify {
     }
   }
 
-  Future<List<Playlist>> playlists() =>
-      _items('/v1/me/playlists')
-          .where((item) => item != null)
-          .map((item) => Playlist(item['id'], item['name']))
-          .toList();
+  Future<List<Playlist>> playlists() => _items('/v1/me/playlists')
+      .where((item) => item != null)
+      .map(
+        (item) => Playlist(
+          item['id'],
+          item['name'],
+          artwork: (item['images'] as List?)?.firstOrNull?['url'],
+        ),
+      )
+      .toList();
 
   Future<List<Playlist>> search(String query) async {
     final page = await _get(
@@ -170,7 +175,11 @@ class Spotify {
     return [
       for (final item in page['playlists']['items'] as List)
         if (item != null && item['public'] != false)
-          Playlist(item['id'], item['name']),
+          Playlist(
+            item['id'],
+            item['name'],
+            artwork: (item['images'] as List?)?.firstOrNull?['url'],
+          ),
     ];
   }
 
@@ -244,6 +253,7 @@ class SoundCloud {
             item['urn'],
             item['title'],
             soundCloudUrl: item['permalink_url'],
+            artwork: item['artwork_url'],
           ),
     ];
   }

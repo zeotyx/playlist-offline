@@ -18,33 +18,40 @@ Future<void> main() async {
     MaterialApp(
       title: 'Playlist Offline',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        colorScheme:
-            ColorScheme.fromSeed(
-              seedColor: const Color(0xffd7fb7e),
-              brightness: Brightness.dark,
-            ).copyWith(
-              primary: const Color(0xffd7fb7e),
-              onPrimary: const Color(0xff182208),
-              surface: const Color(0xff181d18),
-              onSurface: const Color(0xfff0f4eb),
-              onSurfaceVariant: const Color(0xffb6c1b3),
-            ),
-        scaffoldBackgroundColor: const Color(0xff101410),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: const Color(0xff242c22),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
-            borderSide: BorderSide.none,
-          ),
-        ),
-      ),
+      theme: appTheme(),
       home: Library(folder: folder),
     ),
   );
 }
+
+ThemeData appTheme() => ThemeData(
+  brightness: Brightness.dark,
+  fontFamily: 'DM Sans',
+  colorScheme: const ColorScheme.dark(
+    primary: Color(0xffb7e5d7),
+    onPrimary: Color(0xff152722),
+    surface: Color(0xff202127),
+    onSurface: Color(0xfff1f1f3),
+    onSurfaceVariant: Color(0xffaaaab5),
+    secondaryContainer: Color(0xff303239),
+    onSecondaryContainer: Color(0xfff1f1f3),
+    outline: Color(0xff41424c),
+  ),
+  scaffoldBackgroundColor: const Color(0xff191a20),
+  textTheme: const TextTheme(
+    titleLarge: TextStyle(fontSize: 24, fontWeight: FontWeight.w500),
+    headlineSmall: TextStyle(fontSize: 28, fontWeight: FontWeight.w500),
+  ),
+  inputDecorationTheme: InputDecorationTheme(
+    filled: true,
+    fillColor: const Color(0xff272830),
+    border: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(10),
+      borderSide: BorderSide.none,
+    ),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+  ),
+);
 
 class Library extends StatefulWidget {
   const Library({super.key, required this.folder});
@@ -74,6 +81,8 @@ class _LibraryState extends State<Library> {
   String message = '';
   Track? playing;
   bool busy = false;
+  int section = 0;
+  final importKey = GlobalKey();
 
   File get index => File('${widget.folder.path}/library.json');
   File file(Track track, [String? extension]) {
@@ -331,177 +340,365 @@ class _LibraryState extends State<Library> {
 
   @override
   Widget build(BuildContext context) {
-    final offline = tracks.where((track) => file(track).existsSync()).length;
     final colors = Theme.of(context).colorScheme;
-    return Scaffold(
-      bottomNavigationBar: playing == null ? null : playerBar(colors),
-      body: SafeArea(
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 790),
-            child: CustomScrollView(
-              slivers: [
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(22, 12, 22, 14),
-                  sliver: SliverList.list(
+    final offline = tracks.where((track) => file(track).existsSync()).length;
+    final visible = section == 1
+        ? tracks.where((track) => file(track).existsSync()).toList()
+        : tracks;
+    final desktop = MediaQuery.sizeOf(context).width >= 760;
+    final padding = desktop ? 32.0 : 20.0;
+    final content = CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(padding, 20, padding, 20),
+          sliver: SliverList.list(
+            children: [
+              Row(
+                children: [
+                  if (!desktop) ...[
+                    Icon(
+                      Icons.graphic_eq_rounded,
+                      color: colors.primary,
+                      size: 24,
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  Expanded(
+                    child: Text(
+                      desktop
+                          ? (section == 0 ? 'Discover' : 'Your library')
+                          : 'Playlist Offline',
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '$offline saved',
+                    style: TextStyle(
+                      color: colors.onSurfaceVariant,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  IconButton(
+                    tooltip: 'Service setup',
+                    onPressed: busy ? null : showSettings,
+                    icon: const Icon(Icons.tune_rounded, size: 20),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
+              reveal(libraryCard(offline)),
+              const SizedBox(height: 28),
+              Container(key: importKey, child: importCard()),
+              if (busy)
+                const Padding(
+                  padding: EdgeInsets.only(top: 16),
+                  child: LinearProgressIndicator(),
+                ),
+              if (message.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 16),
+                  child: SelectableText(
+                    message,
+                    style: TextStyle(color: colors.error),
+                  ),
+                ),
+              const SizedBox(height: 28),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      section == 1 ? 'Saved tracks' : title,
+                      style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  if (offline < tracks.length && section == 0)
+                    TextButton.icon(
+                      onPressed: busy
+                          ? null
+                          : () => run(() async {
+                              for (final track in tracks) {
+                                await download(track);
+                              }
+                            }),
+                      icon: const Icon(Icons.download_rounded, size: 18),
+                      label: const Text('Download all'),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (visible.isEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(vertical: 28),
+                  decoration: const BoxDecoration(
+                    border: Border(top: BorderSide(color: Color(0xff303139))),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        children: [
-                          const Icon(
-                            Icons.graphic_eq_rounded,
-                            color: Color(0xffd7fb7e),
-                            size: 28,
-                          ),
-                          const SizedBox(width: 10),
-                          const Expanded(
-                            child: Text(
-                              'Playlist Offline',
+                      Icon(
+                        Icons.library_music_outlined,
+                        color: colors.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              section == 1
+                                  ? 'Your saved music will appear here'
+                                  : 'Find your first playlist',
+                              style: const TextStyle(fontSize: 16),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              section == 1
+                                  ? 'Download an available match or import an MP3 to listen offline'
+                                  : 'Search by name, paste a Spotify link, or import your own MP3s',
                               style: TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: -.6,
+                                color: colors.onSurfaceVariant,
+                                height: 1.5,
                               ),
                             ),
-                          ),
-                          IconButton.filledTonal(
-                            tooltip: 'Service setup',
-                            onPressed: busy ? null : showSettings,
-                            icon: const Icon(Icons.tune_rounded),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                      const SizedBox(height: 22),
-                      reveal(libraryCard(offline), delay: 35),
-                      const SizedBox(height: 16),
-                      reveal(importCard(), delay: 95),
-                      if (busy)
-                        const Padding(
-                          padding: EdgeInsets.only(top: 14),
-                          child: LinearProgressIndicator(
-                            borderRadius: BorderRadius.all(Radius.circular(6)),
-                          ),
-                        ),
-                      if (message.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: SelectableText(
-                            message,
-                            style: TextStyle(color: colors.error),
-                          ),
-                        ),
-                      const SizedBox(height: 26),
-                      Row(
-                        children: [
-                          const Expanded(
-                            child: Text(
-                              'Tracks',
-                              style: TextStyle(
-                                fontSize: 23,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                          if (offline < tracks.length)
-                            FilledButton.tonalIcon(
-                              onPressed: busy
-                                  ? null
-                                  : () => run(() async {
-                                      for (final track in tracks) {
-                                        await download(track);
-                                      }
-                                    }),
-                              icon: const Icon(Icons.download_rounded),
-                              label: const Text('Download all'),
-                            ),
-                        ],
-                      ),
-                      if (tracks.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 20),
-                          child: Text(
-                            'Import a playlist or MP3 to get started.',
-                            style: TextStyle(color: colors.onSurfaceVariant),
-                          ),
-                        ),
                     ],
                   ),
                 ),
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(22, 0, 22, 24),
-                  sliver: SliverList.builder(
-                    itemCount: tracks.length,
-                    itemBuilder: (context, index) =>
-                        trackRow(tracks[index], colors),
+              if (visible.isNotEmpty && desktop)
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  child: Row(
+                    children: [
+                      SizedBox(width: 44),
+                      Expanded(
+                        child: Text(
+                          'Title',
+                          style: TextStyle(
+                            color: Color(0xffaaaab5),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 120,
+                        child: Text(
+                          'Duration',
+                          style: TextStyle(
+                            color: Color(0xffaaaab5),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 104,
+                        child: Text(
+                          'Playback',
+                          style: TextStyle(
+                            color: Color(0xffaaaab5),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
+                ),
+            ],
+          ),
+        ),
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(padding, 0, padding, 24),
+          sliver: SliverList.builder(
+            itemCount: visible.length,
+            itemBuilder: (context, index) => trackRow(visible[index], colors),
+          ),
+        ),
+      ],
+    );
+    return Scaffold(
+      body: SafeArea(
+        child: Row(
+          children: [
+            if (desktop)
+              Container(
+                width: 88,
+                color: const Color(0xff131419),
+                child: Column(
+                  children: [
+                    const SizedBox(height: 28),
+                    Icon(
+                      Icons.graphic_eq_rounded,
+                      color: colors.primary,
+                      size: 28,
+                    ),
+                    const SizedBox(height: 40),
+                    railButton(Icons.explore_outlined, 'Discover', 0),
+                    const SizedBox(height: 12),
+                    railButton(Icons.library_music_outlined, 'Library', 1),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: 'Service setup',
+                      onPressed: busy ? null : showSettings,
+                      icon: const Icon(Icons.tune_rounded, size: 20),
+                    ),
+                    const SizedBox(height: 24),
+                  ],
+                ),
+              ),
+            Expanded(child: content),
+          ],
+        ),
+      ),
+      bottomNavigationBar: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (playing != null) playerBar(colors),
+          if (!desktop)
+            NavigationBar(
+              height: 68,
+              backgroundColor: const Color(0xff16171c),
+              selectedIndex: section,
+              onDestinationSelected: (value) => setState(() => section = value),
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(Icons.explore_outlined),
+                  label: 'Discover',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.library_music_outlined),
+                  label: 'Library',
                 ),
               ],
             ),
-          ),
-        ),
+        ],
       ),
     );
   }
 
+  Widget railButton(IconData icon, String label, int value) {
+    return IconButton.filledTonal(
+      tooltip: label,
+      style: IconButton.styleFrom(
+        backgroundColor: section == value
+            ? const Color(0xffb7e5d7)
+            : Colors.transparent,
+        foregroundColor: section == value
+            ? const Color(0xff152722)
+            : const Color(0xffaaaab5),
+        minimumSize: const Size(44, 44),
+      ),
+      onPressed: () => setState(() => section = value),
+      icon: Icon(icon, size: 22),
+    );
+  }
+
   Widget libraryCard(int offline) {
+    final phone = MediaQuery.sizeOf(context).width < 560;
+    final available = tracks
+        .where((track) => file(track).existsSync())
+        .toList();
     return ClipRRect(
-      borderRadius: BorderRadius.circular(26),
-      child: DecoratedBox(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            colors: [Color(0xff253d2c), Color(0xff415735), Color(0xff627246)],
-            begin: Alignment.bottomLeft,
-            end: Alignment.topRight,
-          ),
-        ),
+      borderRadius: BorderRadius.circular(16),
+      child: SizedBox(
+        height: phone ? 280 : 276,
         child: Stack(
+          fit: StackFit.expand,
           children: [
-            Positioned.fill(
-              child: IgnorePointer(
-                child: CustomPaint(painter: RecordGrooves()),
+            Image.asset(
+              'assets/listening.jpg',
+              fit: BoxFit.cover,
+              alignment: Alignment.centerRight,
+            ),
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    Color(0xff202127),
+                    Color(0xe6202127),
+                    Color(0x00202127),
+                  ],
+                  stops: [0, .35, 1],
+                ),
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(22, 26, 22, 23),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Icon(
-                    Icons.headphones_rounded,
-                    size: 25,
-                    color: Color(0xffd7fb7e),
-                  ),
-                  const SizedBox(height: 20),
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 38,
-                      height: 1.03,
-                      letterSpacing: -1.7,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xfff7ffef),
-                    ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    '$offline of ${tracks.length} tracks saved offline',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w500,
-                      color: Color(0xffe0edda),
-                    ),
-                  ),
-                  if (tracks.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 16),
-                      child: LinearProgressIndicator(
-                        value: offline / tracks.length,
-                        backgroundColor: const Color(0xff334637),
-                        borderRadius: BorderRadius.circular(8),
+              padding: const EdgeInsets.all(24),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: SizedBox(
+                  width: phone ? 220 : 320,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Your music, offline',
+                        style: TextStyle(
+                          color: Color(0xffb7e5d7),
+                          fontSize: 13,
+                        ),
                       ),
-                    ),
-                ],
+                      const SizedBox(height: 12),
+                      Text(
+                        title == 'Offline library'
+                            ? 'Take the music\nwith you'
+                            : title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: phone ? 32 : 40,
+                          height: 1.08,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: -.8,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        '$offline saved · ${tracks.length} tracks in your library',
+                        style: const TextStyle(
+                          color: Color(0xffc2c2cb),
+                          fontSize: 12,
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xfff1f3f2),
+                          foregroundColor: const Color(0xff17191b),
+                        ),
+                        onPressed: busy
+                            ? null
+                            : () {
+                                if (available.isNotEmpty) {
+                                  run(() => play(available.first));
+                                } else {
+                                  Scrollable.ensureVisible(
+                                    importKey.currentContext!,
+                                    duration: const Duration(milliseconds: 220),
+                                  );
+                                }
+                              },
+                        icon: Icon(
+                          available.isEmpty
+                              ? Icons.search_rounded
+                              : Icons.play_arrow_rounded,
+                          size: 20,
+                        ),
+                        label: Text(
+                          available.isEmpty ? 'Find a playlist' : 'Play saved',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ],
@@ -514,16 +711,16 @@ class _LibraryState extends State<Library> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xff181f18),
-        border: Border.all(color: const Color(0xff313b30)),
-        borderRadius: BorderRadius.circular(20),
+        color: const Color(0xff202127),
+        border: Border.all(color: const Color(0xff303139)),
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const Text(
-            'Import music',
-            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+            'Find a playlist',
+            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w500),
           ),
           const SizedBox(height: 12),
           TextField(
@@ -574,21 +771,93 @@ class _LibraryState extends State<Library> {
               ),
             ],
           ),
-          for (final playlist in searchResults)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(playlist.name),
-              subtitle: Text(playlist.isSoundCloud ? 'SoundCloud' : 'Spotify'),
-              onTap: busy ? null : () => run(() => load(playlist)),
-              trailing: IconButton(
-                tooltip: 'Open original playlist',
-                icon: const Icon(Icons.open_in_new),
-                onPressed: () => launchUrl(
-                  playlist.url,
-                  mode: LaunchMode.externalApplication,
-                ),
+          if (searchResults.isNotEmpty) ...[
+            const SizedBox(height: 20),
+            SizedBox(
+              height: 210,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: searchResults.length,
+                separatorBuilder: (context, index) => const SizedBox(width: 12),
+                itemBuilder: (context, index) {
+                  final playlist = searchResults[index];
+                  return SizedBox(
+                    width: 168,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: busy ? null : () => run(() => load(playlist)),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: SizedBox(
+                              height: 144,
+                              width: 168,
+                              child: playlist.artwork == null
+                                  ? const ColoredBox(
+                                      color: Color(0xff303239),
+                                      child: Icon(
+                                        Icons.queue_music_rounded,
+                                        size: 36,
+                                      ),
+                                    )
+                                  : Image.network(
+                                      playlist.artwork!,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (context, error, stack) =>
+                                          const ColoredBox(
+                                            color: Color(0xff303239),
+                                            child: Icon(
+                                              Icons.queue_music_rounded,
+                                              size: 36,
+                                            ),
+                                          ),
+                                    ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            playlist.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  playlist.isSoundCloud
+                                      ? 'SoundCloud'
+                                      : 'Spotify',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Color(0xffaaaab5),
+                                  ),
+                                ),
+                              ),
+                              SizedBox(
+                                height: 36,
+                                width: 36,
+                                child: IconButton(
+                                  tooltip: 'Open original playlist',
+                                  padding: EdgeInsets.zero,
+                                  onPressed: () => launchUrl(
+                                    playlist.url,
+                                    mode: LaunchMode.externalApplication,
+                                  ),
+                                  icon: const Icon(Icons.open_in_new, size: 16),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
               ),
             ),
+          ],
           if (playlists.isNotEmpty) ...[
             const SizedBox(height: 10),
             DropdownButtonFormField<Playlist>(
@@ -624,10 +893,16 @@ class _LibraryState extends State<Library> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: ListTile(
-        tileColor: const Color(0xff181f18),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
+        tileColor: playing?.id == track.id
+            ? const Color(0xff2b2e34)
+            : Colors.transparent,
+        shape: const Border(bottom: BorderSide(color: Color(0xff303139))),
         leading: Icon(
-          available ? Icons.offline_pin_rounded : Icons.music_note_rounded,
+          playing?.id == track.id
+              ? Icons.graphic_eq_rounded
+              : available
+              ? Icons.offline_pin_rounded
+              : Icons.music_note_rounded,
           color: available ? colors.primary : colors.onSurfaceVariant,
         ),
         title: Text(track.title),
@@ -637,6 +912,20 @@ class _LibraryState extends State<Library> {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (MediaQuery.sizeOf(context).width >= 760)
+              SizedBox(
+                width: 120,
+                child: Text(
+                  track.seconds == 0
+                      ? '—'
+                      : '${track.seconds ~/ 60}:${(track.seconds % 60).toString().padLeft(2, '0')}',
+                  style: TextStyle(
+                    color: colors.onSurfaceVariant,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+
             if (track.spotifyUrl.isNotEmpty)
               IconButton(
                 tooltip: 'Open original track',
@@ -671,8 +960,8 @@ class _LibraryState extends State<Library> {
             constraints: const BoxConstraints(maxWidth: 746),
             child: reveal(
               Material(
-                borderRadius: BorderRadius.circular(20),
-                color: const Color(0xff293927),
+                borderRadius: BorderRadius.circular(12),
+                color: const Color(0xff292b32),
                 child: ListTile(
                   leading: Icon(
                     Icons.graphic_eq_rounded,
@@ -723,22 +1012,4 @@ class _LibraryState extends State<Library> {
       ),
     );
   }
-}
-
-class RecordGrooves extends CustomPainter {
-  const RecordGrooves();
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width - 22, size.height * .33);
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1
-      ..color = const Color(0x32eaffbf);
-    for (double radius = 20; radius < 188; radius += 12) {
-      canvas.drawCircle(center, radius, paint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(RecordGrooves oldDelegate) => false;
 }

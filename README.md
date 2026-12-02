@@ -40,3 +40,9 @@ Choose Spotify or SoundCloud under **Import music**, enter a name, and tap **Sea
 - Audio downloads still come from matching Audius or Jamendo tracks.
 
 [SoundCloud API guide](https://developers.soundcloud.com/docs/api/guide)
+
+### Design
+
+The interface uses DM Sans, a graphite palette, playlist artwork, a compact desktop navigation rail, and phone navigation at the bottom. The chrome headphone banner is generated artwork inspired by the supplied visual reference.
+
+Design review followed unslop by [Damir Sokolovsky (@heydamir)](https://heydamir.design/unslop), licensed under CC BY 4.0. DM Sans is distributed under the SIL Open Font License included in assets/fonts/OFL.txt.
