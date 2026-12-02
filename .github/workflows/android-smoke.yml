@@ -29,23 +29,44 @@ jobs:
           sdkmanager --install "$image" emulator platform-tools
           printf 'no\n' | avdmanager create avd --force --name velocear --package "$image"
           nohup emulator -avd velocear -no-window -no-audio -no-snapshot -gpu swiftshader_indirect > /tmp/velocear-emulator.log 2>&1 &
-          timeout 240 adb wait-for-device
+          timeout 240 adb wait-for-device || { tail -60 /tmp/velocear-emulator.log; exit 1; }
           for attempt in {1..120}; do
             if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then exit 0; fi
             sleep 2
           done
           tail -30 /tmp/velocear-emulator.log
           exit 1
-      - name: Install and open Velocear
+      - name: Install, open, and record Velocear
         run: |
+          mkdir -p emulator-capture
           adb shell input keyevent 82
           adb install Velocear.apk
+          adb shell screenrecord --time-limit 16 --size 540x960 /sdcard/velocear.mp4 &
+          recorder=$!
+          sleep 1
           adb shell am start -W -n com.playlistoffline.playlist_offline/.MainActivity | tee /tmp/velocear-launch
           grep -q 'Status: ok' /tmp/velocear-launch
           for attempt in {1..8}; do
-            adb shell uiautomator dump /sdcard/velocear.xml >/dev/null
-            if adb shell cat /sdcard/velocear.xml | grep -q 'Search playlists'; then exit 0; fi
+            adb shell uiautomator dump /sdcard/velocear.xml >/dev/null || true
+            adb shell cat /sdcard/velocear.xml > /tmp/velocear-ui.xml || true
+            if grep -q 'Search playlists' /tmp/velocear-ui.xml; then break; fi
             sleep 2
           done
-          adb logcat -d -s AndroidRuntime flutter
-          exit 1
+          adb exec-out screencap -p > emulator-capture/velocear-android.png
+          read -r x y < <(python3 -c 'import re, xml.etree.ElementTree as ET; nodes = ET.parse("/tmp/velocear-ui.xml").iter("node"); n = next(n for n in nodes if "Search playlists" in (n.get("text", "") + n.get("content-desc", ""))); x1,y1,x2,y2 = map(int,re.findall(r"\d+",n.attrib["bounds"])); print((x1+x2)//2,(y1+y2)//2)') || true
+          if [[ -n "${x:-}" && -n "${y:-}" ]]; then
+            adb shell input tap "$x" "$y"
+            adb shell input text 'Alex%sG'
+            sleep 3
+            adb shell input keyevent 4
+            adb exec-out screencap -p > emulator-capture/velocear-search.png
+          fi
+          wait "$recorder" || true
+          adb pull /sdcard/velocear.mp4 emulator-capture/velocear-android.mp4 || true
+          grep -q 'Search playlists' /tmp/velocear-ui.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: velocear-emulator
+          path: emulator-capture/
+          if-no-files-found: warn
