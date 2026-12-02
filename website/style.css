@@ -25,19 +25,35 @@ html{overflow-x:clip}
 .hero h1{letter-spacing:-.065em}
 
 
-/* The page moves as one document. Each section gives its artwork a little depth. */
-.scroll-scene{--scene-shift:0px;--scene-lift:0px;perspective:1050px}
-.has-scroll-motion .hero>div,
-.has-scroll-motion .album-heading,
-.has-scroll-motion .product>div,
-.has-scroll-motion .section-head,
-.has-scroll-motion .install>div{transform:translateY(var(--scene-shift))}
-.has-scroll-motion .album,
+/* Each section sits on its own plane as the page scrolls past it. */
+.scroll-scene {
+  --scene-depth: 0px;
+  --scene-lift: 0px;
+  --scene-tilt: 0deg;
+  --scene-side: 0deg;
+  perspective: 900px;
+  perspective-origin: center 45%;
+}
+.has-scroll-motion .scroll-scene > * {
+  transform: translate3d(0, var(--scene-lift), var(--scene-depth)) rotateX(var(--scene-tilt));
+  transform-origin: center;
+}
+.has-scroll-motion .album-stage { transform-style: preserve-3d; }
+.has-scroll-motion .album-window,
+.has-scroll-motion .album-rail { transform-style: preserve-3d; }
+.has-scroll-motion .album {
+  transform: translateZ(calc(var(--scene-depth) * .55)) rotateY(var(--scene-side));
+}
+.has-scroll-motion .album:nth-child(even) {
+  transform: translateZ(calc(var(--scene-depth) * -.23)) rotateY(calc(var(--scene-side) * -1));
+}
 .has-scroll-motion .product figure,
-.has-scroll-motion .phone{transform:translate3d(0,var(--scene-lift),0)}
-.has-scroll-motion .album:nth-child(even){transform:translate3d(0,calc(var(--scene-lift) * -.5),0)}
-.has-scroll-motion .product figure{transform:translate3d(0,var(--scene-lift),0) rotateY(var(--scene-turn,0deg))}
+.has-scroll-motion .phone {
+  transform: translate3d(0, var(--scene-lift), calc(var(--scene-depth) * 1.35)) rotateY(var(--scene-side));
+}
 .album-section{background:#211827}
 .album-stage{padding-block:clamp(32px,6vw,66px)}
-#downloads{padding-block:34px}
-@media(max-width:700px){.has-scroll-motion .product figure{transform:translateY(var(--scene-lift))}}
+#downloads{padding-block:48px}
+@media(max-width:700px){
+  .scroll-scene { perspective: 750px; }
+}
