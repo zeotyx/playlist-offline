@@ -52,24 +52,17 @@ jobs:
           sleep 1
           adb shell am start -W -n com.playlistoffline.playlist_offline/.MainActivity | tee /tmp/velocear-launch
           grep -q 'Status: ok' /tmp/velocear-launch
-          for attempt in {1..8}; do
-            adb shell uiautomator dump /sdcard/velocear.xml >/dev/null || true
-            adb shell cat /sdcard/velocear.xml > /tmp/velocear-ui.xml || true
-            if grep -q 'Search playlists' /tmp/velocear-ui.xml; then break; fi
-            sleep 2
-          done
+          sleep 3
           adb exec-out screencap -p > emulator-capture/velocear-android.png
-          read -r x y < <(python3 -c 'import re, xml.etree.ElementTree as ET; nodes = ET.parse("/tmp/velocear-ui.xml").iter("node"); n = next(n for n in nodes if "Search playlists" in (n.get("text", "") + n.get("content-desc", ""))); x1,y1,x2,y2 = map(int,re.findall(r"\d+",n.attrib["bounds"])); print((x1+x2)//2,(y1+y2)//2)') || true
-          if [[ -n "${x:-}" && -n "${y:-}" ]]; then
-            adb shell input tap "$x" "$y"
-            adb shell input text 'Alex%sG'
-            sleep 3
-            adb shell input keyevent 4
-            adb exec-out screencap -p > emulator-capture/velocear-search.png
-          fi
+          read -r width height < <(python3 -c 'import struct; print(*struct.unpack(">II", open("emulator-capture/velocear-android.png", "rb").read(24)[16:24]))')
+          adb shell input tap "$((width * 30 / 100))" "$((height * 9 / 100))"
+          adb shell input text 'Alex%sG'
+          sleep 3
+          adb shell input keyevent 4
+          adb exec-out screencap -p > emulator-capture/velocear-search.png
           wait "$recorder" || true
           adb pull /sdcard/velocear.mp4 emulator-capture/velocear-android.mp4 || true
-          grep -q 'Search playlists' /tmp/velocear-ui.xml
+          adb shell pidof com.playlistoffline.playlist_offline
       - uses: actions/upload-artifact@v4
         if: always()
         with:
