@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -9,8 +10,16 @@ import 'package:http/http.dart' as http;
 class Track {
   final String id, title, artist, spotifyUrl;
   final int seconds;
+  final String? artwork;
 
-  const Track(this.id, this.title, this.artist, this.seconds, this.spotifyUrl);
+  const Track(
+    this.id,
+    this.title,
+    this.artist,
+    this.seconds,
+    this.spotifyUrl, {
+    this.artwork,
+  });
 
   factory Track.fromJson(Map<String, dynamic> json) => Track(
     json['id'],
@@ -18,6 +27,7 @@ class Track {
     json['artist'],
     json['seconds'],
     json['spotifyUrl'],
+    artwork: json['artwork'] as String?,
   );
 
   Map<String, dynamic> toJson() => {
@@ -26,16 +36,30 @@ class Track {
     'artist': artist,
     'seconds': seconds,
     'spotifyUrl': spotifyUrl,
+    if (artwork != null) 'artwork': artwork,
   };
 }
 
 class Playlist {
   final String id, name;
   final String? soundCloudUrl, artwork;
-  const Playlist(this.id, this.name, {this.soundCloudUrl, this.artwork});
+  final PlaylistSource? catalogSource;
+  final Uri? publicUrl;
+  const Playlist(
+    this.id,
+    this.name, {
+    this.soundCloudUrl,
+    this.artwork,
+    this.catalogSource,
+    this.publicUrl,
+  });
+  PlaylistSource get source =>
+      catalogSource ??
+      (isSoundCloud ? PlaylistSource.soundCloud : PlaylistSource.spotify);
   bool get isSoundCloud => soundCloudUrl != null;
 
   Uri get url =>
+      publicUrl ??
       Uri.parse(soundCloudUrl ?? 'https://open.spotify.com/playlist/$id');
 }
 
@@ -52,9 +76,313 @@ Future<Map<String, dynamic>> getJson(
   return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
 }
 
+typedef LyricLine = ({Duration at, String text});
+typedef TrackLyrics = ({String? plain, List<LyricLine> lines});
+
+Future<TrackLyrics?> trackLyrics(Track track) async {
+  if (track.artist.trim().isEmpty) return null;
+  final response = await http
+      .get(
+        Uri.https('lrclib.net', '/api/get', {
+          'track_name': track.title,
+          'artist_name': track.artist,
+          if (track.seconds > 0) 'duration': '${track.seconds}',
+        }),
+        headers: {'User-Agent': 'PlaylistOffline/0.2'},
+      )
+      .timeout(const Duration(seconds: 10));
+  if (response.statusCode == 404) return null;
+  if (response.statusCode != 200)
+    throw Exception('Lyrics are temporarily unavailable.');
+  final data = jsonDecode(utf8.decode(response.bodyBytes));
+  if (data['instrumental'] == true) return null;
+  final plain = data['plainLyrics'];
+  final synced = data['syncedLyrics'];
+  final lines = <LyricLine>[];
+  final timestamp = RegExp(r'^\[(\d+):(\d+(?:\.\d+)?)\]\s*(.+)$');
+  if (synced is String) {
+    for (final line in const LineSplitter().convert(synced)) {
+      final match = timestamp.firstMatch(line);
+      if (match == null || match[3]!.trim().isEmpty) continue;
+      final millis =
+          (int.parse(match[1]!) * 60 + double.parse(match[2]!)) * 1000;
+      lines.add((
+        at: Duration(milliseconds: millis.round()),
+        text: match[3]!.trim(),
+      ));
+    }
+    lines.sort((a, b) => a.at.compareTo(b.at));
+  }
+  final fullText = plain is String && plain.trim().isNotEmpty
+      ? plain.trim()
+      : null;
+  return fullText == null && lines.isEmpty
+      ? null
+      : (plain: fullText, lines: lines);
+}
+
+Future<Map<String, dynamic>?> trackCredits(Track track) async {
+  final id = RegExp(r'^deezer-([0-9]+)$').firstMatch(track.id)?.group(1);
+  if (id == null) return null;
+  final details = await getJson(Uri.https('api.deezer.com', '/track/$id'));
+  return details['error'] == null ? details : null;
+}
+
+typedef WritingCredits = ({Map<String, Set<String>> roles, Uri source});
+
+final _creditsQueue = TransferQueue(1);
+DateTime? _lastCreditsRequest;
+
+Future<Map<String, dynamic>> _musicBrainz(
+  String path,
+  Map<String, String> query,
+) => _creditsQueue.run(() async {
+  final last = _lastCreditsRequest;
+  if (last != null) {
+    final delay =
+        const Duration(milliseconds: 1100) - DateTime.now().difference(last);
+    if (delay > Duration.zero) await Future<void>.delayed(delay);
+  }
+  _lastCreditsRequest = DateTime.now();
+  return getJson(
+    Uri.https('musicbrainz.org', '/ws/2/$path', {'fmt': 'json', ...query}),
+    headers: {
+      'User-Agent': 'Velocear/0.2 (https://github.com/zeotyx/playlist-offline)',
+    },
+  );
+});
+
+Future<WritingCredits?> songwritingCredits(Track track, Object? isrc) async {
+  if (isrc is! String || !RegExp(r'^[A-Z0-9]{12}$').hasMatch(isrc)) return null;
+  final lookup = await _musicBrainz('isrc/$isrc', {});
+  final recordings = lookup['recordings'];
+  if (recordings is! List) return null;
+  final matches = recordings
+      .whereType<Map<String, dynamic>>()
+      .where(
+        (recording) =>
+            recording['title']?.toString().trim().toLowerCase() ==
+            track.title.trim().toLowerCase(),
+      )
+      .toList();
+  if (matches.length != 1) return null;
+  final id = matches.single['id'];
+  if (id is! String || !RegExp(r'^[0-9a-f-]{36}$').hasMatch(id)) return null;
+  final recording = await _musicBrainz('recording/$id', {
+    'inc': 'work-rels+work-level-rels+artist-rels',
+  });
+  const labels = {
+    'writer': 'Songwriting',
+    'composer': 'Composition',
+    'lyricist': 'Lyrics',
+  };
+  final roles = <String, Set<String>>{};
+  for (final relation
+      in (recording['relations'] as List? ?? []).whereType<Map>()) {
+    if (relation['type'] != 'performance') continue;
+    final work = relation['work'];
+    if (work is! Map) continue;
+    for (final credit in (work['relations'] as List? ?? []).whereType<Map>()) {
+      final role = labels[credit['type']];
+      final artist = credit['artist'];
+      final name = credit['target-credit'];
+      final credited = name is String && name.isNotEmpty
+          ? name
+          : artist is Map
+          ? artist['name']
+          : null;
+      if (role != null && credited is String && credited.isNotEmpty) {
+        roles.putIfAbsent(role, () => {}).add(credited);
+      }
+    }
+  }
+  if (roles.isEmpty) return null;
+  return (roles: roles, source: Uri.https('musicbrainz.org', '/recording/$id'));
+}
+
+enum PlaylistSource {
+  deezer('Deezer'),
+  spotify('Spotify'),
+  soundCloud('SoundCloud');
+
+  final String label;
+  const PlaylistSource(this.label);
+}
+
+class Deezer {
+  const Deezer();
+
+  Future<List<Playlist>> search(String query) async {
+    final page = await getJson(
+      Uri.https('api.deezer.com', '/search/playlist', {
+        'q': query,
+        'limit': '20',
+      }),
+    );
+    final items = page['data'];
+    if (items is! List) throw Exception('Deezer search is unavailable.');
+    return [
+      for (final item in items.whereType<Map<String, dynamic>>())
+        if (item['public'] == true &&
+            item['id'] is int &&
+            item['title'] is String)
+          Playlist(
+            item['id'].toString(),
+            item['title'],
+            catalogSource: PlaylistSource.deezer,
+            publicUrl: Uri.https('www.deezer.com', '/playlist/${item['id']}'),
+            artwork: item['picture_medium'] as String?,
+          ),
+    ];
+  }
+
+  Future<List<Track>> tracks(String id) async {
+    final result = <Track>[];
+    var offset = 0;
+    while (true) {
+      final page = await getJson(
+        Uri.https('api.deezer.com', '/playlist/$id/tracks', {
+          'limit': '100',
+          'index': '$offset',
+        }),
+      );
+      final items = page['data'];
+      if (items is! List)
+        throw Exception('Deezer playlist tracks are unavailable.');
+      for (final item in items.whereType<Map<String, dynamic>>()) {
+        final trackId = item['id'];
+        final title = item['title'];
+        final duration = item['duration'];
+        if (trackId is! int || title is! String || duration is! int) continue;
+        final artist = item['artist']?['name'];
+        result.add(
+          Track(
+            'deezer-$trackId',
+            title,
+            artist is String ? artist : '',
+            duration,
+            'https://www.deezer.com/track/$trackId',
+            artwork: item['album']?['cover_medium'] as String?,
+          ),
+        );
+      }
+      if (page['next'] == null || items.isEmpty) return result;
+      offset += items.length;
+    }
+  }
+}
+
+bool isPublicPlaylistLink(Uri link) {
+  if (link.scheme != 'https') return false;
+  final segments = link.pathSegments;
+  final spotify = link.host == 'open.spotify.com';
+  return spotify
+      ? (segments.length == 2 || segments.length == 3) &&
+            segments[segments.length - 2] == 'playlist' &&
+            RegExp(r'^[A-Za-z0-9]{22}$').hasMatch(segments.last)
+      : {'soundcloud.com', 'www.soundcloud.com'}.contains(link.host) &&
+            segments.length == 3 &&
+            segments[1] == 'sets';
+}
+
+/// Reads track metadata already present in public playlist pages.
+Future<(String, List<Track>, int)> importPublicPlaylist(Uri link) async {
+  if (!isPublicPlaylistLink(link)) {
+    throw Exception('Paste a public Spotify or SoundCloud playlist link.');
+  }
+  final segments = link.pathSegments;
+  final spotify = link.host == 'open.spotify.com';
+  final url = spotify
+      ? Uri.https('open.spotify.com', '/embed/playlist/${segments.last}')
+      : Uri(scheme: 'https', host: 'soundcloud.com', pathSegments: segments);
+  final response = await http.get(url).timeout(const Duration(seconds: 20));
+  if (response.statusCode != 200) {
+    throw Exception(
+      'Could not read the public playlist (HTTP ${response.statusCode}).',
+    );
+  }
+
+  final html = utf8.decode(response.bodyBytes, allowMalformed: true);
+  final pattern = spotify
+      ? RegExp(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', dotAll: true)
+      : RegExp(r'window\.__sc_hydration\s*=\s*(\[.*?\]);', dotAll: true);
+  final payload = pattern.firstMatch(html)?.group(1);
+  if (payload == null) {
+    throw Exception('This playlist page did not expose a public track list.');
+  }
+
+  final data = jsonDecode(payload);
+  final dynamic playlist;
+  if (spotify) {
+    playlist = data['props']?['pageProps']?['state']?['data']?['entity'];
+  } else {
+    final entry = (data as List)
+        .where((entry) => entry['hydratable'] == 'playlist')
+        .firstOrNull;
+    playlist = entry?['data'];
+  }
+  final items = playlist?[spotify ? 'trackList' : 'tracks'];
+  if (items is! List) {
+    throw Exception('This playlist page did not expose a public track list.');
+  }
+
+  final tracks = <Track>[];
+  for (final item in items.whereType<Map<String, dynamic>>()) {
+    final title = item['title'];
+    final duration = item['duration'];
+    if (title is! String || duration is! int) continue;
+    if (spotify) {
+      final uri = item['uri'];
+      if (uri is! String) continue;
+      final id = RegExp(r'^spotify:track:([A-Za-z0-9]{22})$')
+          .firstMatch(uri)
+          ?.group(1);
+      if (id == null) continue;
+      tracks.add(
+        Track(
+          id,
+          title,
+          item['subtitle'] as String? ?? '',
+          duration ~/ 1000,
+          'https://open.spotify.com/track/$id',
+        ),
+      );
+    } else {
+      final urn = item['urn'];
+      if (urn is! String ||
+          !RegExp(r'^soundcloud:tracks:[0-9]+$').hasMatch(urn) ||
+          item['sharing'] == 'private')
+        continue;
+      tracks.add(
+        Track(
+          urn.replaceAll(':', '-'),
+          title,
+          item['publisher_metadata']?['artist'] ??
+              item['user']?['username'] ??
+              '',
+          duration ~/ 1000,
+          item['permalink_url'] ?? '',
+        ),
+      );
+    }
+  }
+  if (tracks.isEmpty)
+    throw Exception('No public track details were available.');
+  final name =
+      playlist[spotify ? 'name' : 'title'] as String? ?? 'Imported playlist';
+  final count = playlist['track_count'];
+  return (
+    name,
+    tracks,
+    count is int && count > items.length ? count : items.length,
+  );
+}
+
 class Spotify {
   static const redirect = 'http://127.0.0.1:43821/callback';
   String? _token;
+
+  bool get isConnected => _token != null;
 
   Future<void> connect(
     String clientId,
@@ -279,6 +607,7 @@ class SoundCloud {
             metadata?['artist'] ?? item['user']?['username'] ?? '',
             (item['duration'] as int) ~/ 1000,
             item['permalink_url'] ?? '',
+            artwork: item['artwork_url'] as String?,
           ),
         );
       }
@@ -304,34 +633,122 @@ class Match {
   }
 }
 
-class Catalogs {
-  final String jamendoId, audiusKey;
-  const Catalogs(this.jamendoId, this.audiusKey);
+class TransferQueue {
+  final int limit;
+  int _active = 0;
+  final _waiting = Queue<Completer<void>>();
 
-  Future<List<Match>> audius(Track track) async {
-    final params = {'app_name': 'PlaylistOffline'};
-    final data = await getJson(
-      Uri.https('api.audius.co', '/v1/tracks/search', {
-        ...params,
-        'query': '${track.title} ${track.artist}',
-        'limit': '20',
+  TransferQueue(this.limit);
+
+  Future<T> run<T>(Future<T> Function() transfer) async {
+    if (_active < limit) {
+      _active++;
+    } else {
+      final ready = Completer<void>();
+      _waiting.add(ready);
+      await ready.future;
+    }
+    try {
+      return await transfer();
+    } finally {
+      if (_waiting.isEmpty) {
+        _active--;
+      } else {
+        _waiting.removeFirst().complete();
+      }
+    }
+  }
+}
+
+class Catalogs {
+  final String jamendoId;
+  const Catalogs(this.jamendoId);
+
+  Future<List<Match>> publicAudio(Track track) async {
+    if (track.title.trim().isEmpty ||
+        track.artist.trim().isEmpty ||
+        track.seconds <= 0)
+      return [];
+    String phrase(String value) =>
+        '"${value.replaceAll(r'\', ' ').replaceAll('"', ' ')}"';
+    final title = phrase(track.title);
+    final artist = phrase(track.artist);
+    final page = await getJson(
+      Uri.https('archive.org', '/advancedsearch.php', {
+        'q':
+            'mediatype:audio AND creator:$artist AND (title:$title OR collection:freemusicarchive)',
+        'fl[]': 'identifier',
+        'rows': '8',
+        'output': 'json',
       }),
     );
-    return [
-      for (final item in data['data'])
-        if (item['is_downloadable'] == true &&
-            item['is_download_gated'] != true)
-          Match(
-            'Audius',
-            item['title'],
-            item['user']['name'],
-            item['duration'],
-            Uri.https('api.audius.co', '/v1/tracks/${item['id']}/download', {
-              ...params,
-              'original': 'false',
-            }),
+    final docs = page['response']?['docs'];
+    if (docs is! List) throw Exception('Public audio search is unavailable.');
+    final results = <Match>[];
+    for (final doc in docs.whereType<Map<String, dynamic>>()) {
+      final id = doc['identifier'];
+      if (id is! String ||
+          !RegExp(r'^[A-Za-z0-9._-]+$').hasMatch(id) ||
+          id == '.' ||
+          id == '..')
+        continue;
+      final item = await getJson(Uri.https('archive.org', '/metadata/$id'));
+      final metadata = item['metadata'];
+      final files = item['files'];
+      if (metadata is! Map || files is! List) continue;
+      final restricted = metadata['access-restricted-item'];
+      if (restricted == true || restricted == 'true' || item['is_dark'] == true)
+        continue;
+      for (final file in files.whereType<Map<String, dynamic>>()) {
+        final license = Uri.tryParse(
+          (file['licenseurl'] ?? metadata['licenseurl']).toString(),
+        );
+        if (license == null ||
+            !{
+              'creativecommons.org',
+              'www.creativecommons.org',
+            }.contains(license.host) ||
+            !RegExp(
+              r'^/(licenses/(by|by-sa|by-nd|by-nc|by-nc-sa|by-nc-nd)/|publicdomain/(zero|mark)/)',
+            ).hasMatch(license.path))
+          continue;
+        final name = file['name'];
+        final title = file['title'] ?? metadata['title'];
+        final artist = file['artist'] ?? file['creator'] ?? metadata['creator'];
+        final length = file['length'].toString().split(':');
+        final values = length.map(double.tryParse).toList();
+        if (name is! String ||
+            !RegExp(
+              r'\.(mp3|wav|flac|m4a)$',
+              caseSensitive: false,
+            ).hasMatch(name) ||
+            file['private'] == true ||
+            file['private'] == 'true' ||
+            title is! String ||
+            artist is! String ||
+            values.any((v) => v == null || !v.isFinite || v < 0))
+          continue;
+        final path = name.split('/');
+        if (path.any((part) => part.isEmpty || part == '.' || part == '..'))
+          continue;
+        final seconds = values
+            .fold<double>(0, (sum, v) => sum * 60 + v!)
+            .round();
+        final match = Match(
+          'Public audio',
+          title,
+          artist,
+          seconds,
+          Uri(
+            scheme: 'https',
+            host: 'archive.org',
+            pathSegments: ['download', id, ...path],
           ),
-    ];
+        );
+        if (match.matches(track)) results.add(match);
+      }
+    }
+    return results;
   }
 
   Future<List<Match>> jamendo(Track track) async {
@@ -364,69 +781,237 @@ class Catalogs {
 
   Future<String?> download(
     Track track,
-    File Function(String) destination,
-  ) async {
+    File Function(String) destination, {
+    TransferQueue? transfers,
+  }) async {
     final errors = <String>[];
-    Future<List<Match>> lookup(Future<List<Match>> search) async {
+    Future<List<Match>> lookup(Future<List<Match>> request) async {
       try {
-        return await search;
+        return await request;
       } catch (error) {
         errors.add(error.toString());
         return [];
       }
     }
 
-    final lists = await Future.wait([
-      lookup(audius(track)),
+    final catalogs = await Future.wait([
+      lookup(publicAudio(track)),
       if (jamendoId.isNotEmpty) lookup(jamendo(track)),
     ]);
-    for (final match
-        in lists
-            .expand((list) => list)
-            .where((match) => match.matches(track))) {
-      final client = http.Client();
-      final partial = File('${destination('mp3').path}.part');
-      try {
-        final request = http.Request('GET', match.url);
-        if (match.provider == 'Audius' && audiusKey.isNotEmpty) {
-          request.headers['x-api-key'] = audiusKey;
+    final matches = catalogs.expand((matches) => matches);
+    Future<String?> transferMatches() async {
+      for (final match in matches.where((match) => match.matches(track))) {
+        final client = http.Client();
+        final partial = File('${destination('mp3').path}.part');
+        try {
+          final request = http.Request('GET', match.url);
+          final response = await client
+              .send(request)
+              .timeout(const Duration(seconds: 25));
+          final type = response.headers['content-type'] ?? '';
+          if (response.statusCode != 200 ||
+              !(type.startsWith('audio/') ||
+                  type.startsWith('application/octet-stream'))) {
+            throw Exception(
+              '${match.provider} did not provide an audio file (HTTP ${response.statusCode}).',
+            );
+          }
+          await response.stream
+              .timeout(const Duration(seconds: 25))
+              .pipe(partial.openWrite());
+          if (await partial.length() == 0) {
+            throw Exception('${match.provider} returned an empty file.');
+          }
+          final name = switch (type.split(';').first) {
+            'audio/wav' || 'audio/wave' || 'audio/x-wav' => 'wav',
+            'audio/flac' || 'audio/x-flac' => 'flac',
+            'audio/mp4' || 'audio/aac' => 'm4a',
+            'audio/mpeg' || 'audio/mp3' => 'mp3',
+            _ => throw Exception(
+              '${match.provider} returned an unsupported audio format.',
+            ),
+          };
+          await partial.rename(destination(name).path);
+          return match.provider;
+        } catch (error) {
+          errors.add(error.toString());
+        } finally {
+          client.close();
+          if (await partial.exists()) await partial.delete();
         }
-        final response = await client
-            .send(request)
-            .timeout(const Duration(seconds: 25));
-        final type = response.headers['content-type'] ?? '';
-        if (response.statusCode != 200 ||
-            !(type.startsWith('audio/') ||
-                type.startsWith('application/octet-stream'))) {
-          throw Exception(
-            '${match.provider} did not provide an audio file (HTTP ${response.statusCode}).',
-          );
-        }
-        await response.stream
-            .timeout(const Duration(seconds: 25))
-            .pipe(partial.openWrite());
-        if (await partial.length() == 0) {
-          throw Exception('${match.provider} returned an empty file.');
-        }
-        final name = switch (type.split(';').first) {
-          'audio/wav' || 'audio/wave' || 'audio/x-wav' => 'wav',
-          'audio/flac' || 'audio/x-flac' => 'flac',
-          'audio/mp4' || 'audio/aac' => 'm4a',
-          'audio/mpeg' || 'audio/mp3' => 'mp3',
-          _ => throw Exception(
-            '${match.provider} returned an unsupported audio format.',
-          ),
-        };
-        await partial.rename(destination(name).path);
-        return match.provider;
-      } catch (error) {
-        errors.add(error.toString());
-      } finally {
-        client.close();
-        if (await partial.exists()) await partial.delete();
       }
+      if (errors.isNotEmpty) throw Exception(errors.join('\n'));
+      return null;
     }
-    if (errors.isNotEmpty) throw Exception(errors.join('\n'));
-    return null;
+
+    return transfers == null
+        ? transferMatches()
+        : transfers.run(transferMatches);
   }
+}
+
+/// Linux audio lookup using the locally installed media downloader.
+Future<String?> downloadDesktopAudio(
+  Track track,
+  File destination, {
+  TransferQueue? transfers,
+  void Function(int?)? onProgress,
+}) async {
+  if (!Platform.isLinux ||
+      track.seconds <= 0 ||
+      track.title.trim().isEmpty ||
+      track.artist.trim().isEmpty)
+    return null;
+
+  Future<String> runDownloader(List<String> arguments, Duration timeout) async {
+    final process = await Process.start('yt-dlp', [
+      '--ignore-config',
+      '--socket-timeout',
+      '10',
+      '--retries',
+      '1',
+      '--extractor-retries',
+      '1',
+      ...arguments,
+    ]);
+    final output = process.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .map((line) {
+          if (line.startsWith('VELOCEAR_PROGRESS:')) {
+            final percent = RegExp(r'([0-9]+(?:\.[0-9]+)?)%').firstMatch(line);
+            if (percent != null) {
+              final value = double.parse(percent[1]!).round();
+              onProgress?.call(value >= 100 ? null : value);
+            }
+          }
+          return '$line\n';
+        })
+        .join();
+    final errors = process.stderr.drain<void>();
+    try {
+      final code = await process.exitCode.timeout(timeout);
+      await errors;
+      if (code != 0)
+        throw Exception(
+          'The online audio source did not respond successfully.',
+        );
+      return await output;
+    } on TimeoutException {
+      process.kill(ProcessSignal.sigkill);
+      await process.exitCode;
+      throw Exception('The online audio request timed out.');
+    }
+  }
+
+  String normalize(String value) => value
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
+      .trim();
+
+  final title = normalize(track.title);
+  final artist = normalize(track.artist);
+  if (title.isEmpty || artist.isEmpty) return null;
+  final leadArtist = normalize(
+    track.artist
+        .split(RegExp(r',|\s+(?:feat\.?|ft\.?)\s+', caseSensitive: false))
+        .first,
+  );
+  final artists = {artist, if (leadArtist.isNotEmpty) leadArtist};
+  final baseTitle = title.replaceFirst(RegExp(r' (?:feat|ft) .+$'), '');
+  final search = jsonDecode(
+    await runDownloader([
+      '--flat-playlist',
+      '--dump-single-json',
+      '--',
+      'ytsearch12:${track.artist} ${track.title}',
+    ], const Duration(seconds: 30)),
+  );
+  final entries = search['entries'];
+  if (entries is! List) return null;
+
+  final ranked = <({String id, int score})>[];
+  for (final item in entries.whereType<Map<String, dynamic>>()) {
+    final id = item['id'];
+    final name = item['title'];
+    final duration = item['duration'];
+    if (id is! String ||
+        !RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(id) ||
+        name is! String ||
+        duration is! num ||
+        (duration - track.seconds).abs() > 8)
+      continue;
+    final videoTitle = normalize(name).replaceFirst(
+      RegExp(
+        r' (?:official audio|official music video|official video|audio|lyrics|lyric video|visualizer)$',
+      ),
+      '',
+    );
+    final channel = normalize(
+      (item['channel'] ?? item['uploader'] ?? '').toString(),
+    );
+    final artistChannel = artists.any(
+      (name) =>
+          channel == name ||
+          channel == '$name topic' ||
+          channel == '${name}vevo' ||
+          channel == '$name vevo',
+    );
+    final titleMatch = videoTitle == title || videoTitle == baseTitle;
+    final credited = artists.any(
+      (name) => {title, baseTitle}.any(
+        (song) => videoTitle == '$name $song' || videoTitle == '$song $name',
+      ),
+    );
+    if (!credited && !(artistChannel && titleMatch)) continue;
+    final error = (duration - track.seconds).abs().round();
+    ranked.add((
+      id: id,
+      score: (artistChannel ? 20 : 10) + (videoTitle == title ? 4 : 0) - error,
+    ));
+  }
+  ranked.sort((a, b) => b.score.compareTo(a.score));
+  final candidates = ranked.take(3);
+  if (candidates.isEmpty) return null;
+  Future<String?> transferMatches() async {
+    final directory = await destination.parent.createTemp('.download-');
+    Object? lastError;
+    try {
+      for (final item in candidates) {
+        final temp = File('${directory.path}/track.mp3');
+        try {
+          await runDownloader([
+            '--newline',
+            '--progress',
+            '--progress-template',
+            'download:VELOCEAR_PROGRESS:%(progress._percent_str)s',
+            '--no-playlist',
+            '--extract-audio',
+            '--audio-format',
+            'mp3',
+            '--audio-quality',
+            '2',
+            '--output',
+            '${directory.path}/track.%(ext)s',
+            '--',
+            'https://www.youtube.com/watch?v=${item.id}',
+          ], const Duration(minutes: 2));
+          if (await temp.exists() && await temp.length() > 0) {
+            await temp.rename(destination.path);
+            return 'Online audio';
+          }
+          throw Exception('The online source did not return an audio file.');
+        } catch (error) {
+          lastError = error;
+          if (await temp.exists()) await temp.delete();
+        }
+      }
+      if (lastError != null) throw lastError;
+      return null;
+    } finally {
+      await directory.delete(recursive: true);
+    }
+  }
+
+  return transfers == null ? transferMatches() : transfers.run(transferMatches);
 }

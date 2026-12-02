@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Download Velocear, a playlist library and offline music player for Linux and iPhone.">
+  <meta name="color-scheme" content="dark">
+  <title>Velocear — Download</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script src="downloads.js" defer></script>
+</head>
+<body>
+  <header class="shell mast">
+    <a class="brand" href="./"><img src="icon.svg" alt="" width="34" height="34"> Velocear</a>
+    <nav aria-label="Site"><a href="#install">Install</a><a href="https://github.com/zeotyx/playlist-offline/releases">Releases ↗</a></nav>
+  </header>
+  <main class="shell">
+    <section class="hero">
+      <div>
+        <p class="eyebrow">Playlist library &amp; offline player</p>
+        <h1>Good music<br>goes with you.</h1>
+        <p class="intro">Find a playlist, save it to your library, and take the tracks you’ve downloaded with you. Open Now Playing for full-window lyrics and songwriting credits.</p>
+        <a class="button" href="#downloads">Get Velocear <span aria-hidden="true">↓</span></a>
+      </div>
+      <figure><img src="media/home-1280.png" alt="Velocear desktop Home screen with its glass search bar and rounded navigation dock" width="1280" height="900"></figure>
+    </section>
+    <section id="downloads" aria-labelledby="download-title">
+      <div class="section-head"><h2 id="download-title">Download</h2><p id="release-state" role="status">Checking for a Velocear release…</p></div>
+      <div class="platforms">
+        <article>
+          <h3>Linux <small>x86-64</small></h3>
+          <p>Extract the archive and open Velocear. Playlist downloads use yt-dlp and FFmpeg when installed.</p>
+          <a id="linux-download" class="button" hidden>Download for Linux ↓</a>
+        </article>
+        <article>
+          <h3>iPhone <small>Preview</small></h3>
+          <p>Download the IPA and sign it with SideStore. The iPhone build supports importing and playback; the Linux audio downloader is desktop only.</p>
+          <a id="ios-download" class="button" hidden>Download iPhone IPA ↓</a>
+        </article>
+      </div>
+      <p class="release-links"><a id="release-notes" href="https://github.com/zeotyx/playlist-offline/releases">Release notes ↗</a><a id="checksums" hidden>Checksums ↓</a></p>
+    </section>
+    <section id="install" class="install" aria-labelledby="install-title">
+      <div>
+        <h2 id="install-title">Install Velocear</h2>
+        <details open><summary>Linux</summary><ol><li>Download and extract the archive.</li><li>Open the extracted <code>Velocear</code> folder and run <code>./Velocear</code>.</li><li>To enable online audio downloads, install yt-dlp and FFmpeg using your distribution’s package manager.</li></ol></details>
+        <details><summary>iPhone with SideStore</summary><ol><li><a href="https://docs.sidestore.io/docs/installation/install">Set up SideStore</a> on your iPhone.</li><li>Download the IPA and open it in SideStore from Files.</li><li>Follow SideStore’s signing and installation prompts.</li></ol></details>
+      </div>
+      <figure class="phone"><img src="media/home-390.png" alt="Velocear Home at phone width" width="390" height="844" loading="lazy"></figure>
+    </section>
+  </main>
+  <footer class="shell"><span>Velocear</span><a href="https://github.com/zeotyx/playlist-offline">Source code ↗</a></footer>
+</body>
+</html>

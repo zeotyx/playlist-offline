@@ -1,0 +1,74 @@
+name: Publish Velocear
+on:
+  push:
+    tags: ['velocear-v*']
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux
+            asset: Velocear-linux-x86_64.tar.gz
+          - runner: macos-26-intel
+            platform: ios
+            asset: Velocear.ipa
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux build tools
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+      - name: Set up Flutter
+        run: |
+          git clone --depth 1 --branch 3.50.0 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Build Linux bundle
+        if: matrix.platform == 'linux'
+        run: |
+          flutter build linux --release
+          mkdir -p dist "$RUNNER_TEMP/Velocear"
+          cp -a build/linux/x64/release/bundle/. "$RUNNER_TEMP/Velocear/"
+          cp packaging/Velocear "$RUNNER_TEMP/Velocear/Velocear"
+          tar -C "$RUNNER_TEMP" -czf dist/Velocear-linux-x86_64.tar.gz Velocear
+          tar -tzf dist/Velocear-linux-x86_64.tar.gz >/dev/null
+      - name: Build iPhone IPA
+        if: matrix.platform == 'ios'
+        env:
+          SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
+          JAMENDO_CLIENT_ID: ${{ vars.JAMENDO_CLIENT_ID }}
+        run: |
+          bash ./build-altstore-ipa.sh
+          mkdir -p dist
+          cp build/PlaylistOffline.ipa dist/Velocear.ipa
+          unzip -tq dist/Velocear.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+  release:
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish both packages together
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          cd dist
+          sha256sum Velocear-linux-x86_64.tar.gz Velocear.ipa > SHA256SUMS.txt
+          gh release create "$RELEASE_TAG" --verify-tag --prerelease --title "Velocear ${RELEASE_TAG#velocear-}" --notes "Linux desktop build and unsigned iPhone preview for SideStore. Linux online downloads require yt-dlp and FFmpeg. The iPhone build needs device verification." Velocear-linux-x86_64.tar.gz Velocear.ipa SHA256SUMS.txt

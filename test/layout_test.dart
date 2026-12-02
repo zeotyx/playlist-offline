@@ -1,5 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -70,15 +73,26 @@ void main() {
 
       await tester.runAsync(() async {
         await precacheImage(
-          const AssetImage('assets/listening.jpg'),
+          const AssetImage('assets/record-deck.jpg'),
           boundary.currentContext!,
         );
       });
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      await tester.tap(
-        size.width >= 760 ? find.byTooltip('Library') : find.text('Library'),
-      );
+      final captureDir = Platform.environment['VELOCEAR_SCREENSHOTS'];
+      if (captureDir != null) {
+        final render =
+            boundary.currentContext!.findRenderObject()!
+                as RenderRepaintBoundary;
+        await tester.runAsync(() async {
+          final image = await render.toImage();
+          final png = (await image.toByteData(format: ui.ImageByteFormat.png))!;
+          await File('$captureDir/home-${size.width.toInt()}.png')
+              .writeAsBytes(png.buffer.asUint8List());
+          image.dispose();
+        });
+      }
+      await tester.tap(find.text('Library'));
       await tester.pumpAndSettle();
       expect(find.text('Saved tracks'), findsOneWidget);
       expect(tester.takeException(), isNull);
