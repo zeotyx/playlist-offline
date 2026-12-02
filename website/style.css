@@ -57,3 +57,12 @@ html{overflow-x:clip}
 @media(max-width:700px){
   .scroll-scene { perspective: 750px; }
 }
+.taste-options{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.taste-options button,.cookie-actions button,#cookie-settings{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:8px 14px;cursor:pointer}
+.taste-options button[aria-pressed="true"],#cookie-accept{background:#e1c2ff;color:#241238;border-color:#e1c2ff}
+button:focus-visible{outline:2px solid #e1c2ff;outline-offset:3px}
+.album a{display:block;text-decoration:none}.album a:hover strong{text-decoration:underline}
+.cookie-notice{position:fixed;z-index:10;inset:auto 16px 16px;margin:auto;width:min(760px,calc(100% - 32px));display:flex;align-items:center;gap:20px;padding:18px 20px;background:#221a2b;border:1px solid #604b72;border-radius:16px;box-shadow:0 12px 40px #10091499}
+.cookie-notice h2{font-size:1.05rem;letter-spacing:0}.cookie-notice p{font-size:.875rem;line-height:1.5;color:var(--dim);margin:7px 0 0}
+.cookie-actions{display:flex;flex-shrink:0;gap:8px;flex-wrap:wrap}.cookie-actions button{font-size:.85rem}
+@media(max-width:680px){.cookie-notice{flex-direction:column;align-items:flex-start;gap:12px}.cookie-actions button{padding:9px 12px}}

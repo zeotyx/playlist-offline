@@ -7,9 +7,10 @@
   <meta name="color-scheme" content="dark">
   <title>Velocear — Download</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=depth">
+  <link rel="stylesheet" href="style.css?v=taste">
   <script src="downloads.js" defer></script>
   <script src="albums.js?v=depth" defer></script>
+  <script src="taste.js" defer></script>
 </head>
 <body>
   <header class="shell mast">
@@ -28,9 +29,15 @@
       <div class="album-stage">
         <header class="album-heading">
           <h2 id="album-title">Music in Velocear</h2>
-          <p>Selected albums by Alex G</p>
+          <p id="music-note">Pick a genre to change the album recommendations.</p>
+          <div class="taste-options" aria-label="Music genres">
+            <button type="button" aria-pressed="false">Indie</button>
+            <button type="button" aria-pressed="false">Electronic</button>
+            <button type="button" aria-pressed="false">Hip-hop</button>
+            <button type="button" aria-pressed="false">Jazz</button>
+          </div>
         </header>
-        <div class="album-window" aria-label="Alex G album gallery">
+        <div class="album-window" aria-label="Recommended albums">
           <div class="album-rail">
             <figure class="album">
               <img src="https://cdn-images.dzcdn.net/images/cover/143ac23a8bcf5b0f5f9c22e2ee9d33f3/250x250-000000-80-0-0.jpg" width="250" height="250" alt="">
@@ -84,6 +91,16 @@
       <figure class="phone"><img src="media/home-390.png" alt="Velocear Home at phone width" width="390" height="844" loading="lazy"></figure>
     </section>
   </main>
-  <footer class="shell"><span>Velocear</span><a href="https://github.com/zeotyx/playlist-offline">Source code ↗</a></footer>
+  <footer class="shell"><span>Velocear</span><button type="button" id="cookie-settings">Cookie settings</button><a href="https://github.com/zeotyx/playlist-offline">Source code ↗</a></footer>
+  <aside class="cookie-notice" id="cookie-notice" aria-labelledby="cookie-title" hidden>
+    <div>
+      <h2 id="cookie-title">Remember your music preferences?</h2>
+      <p>Allow optional cookie storage to remember the genres you pick on this device. You can browse either way. We don’t share your preferences with anyone.</p>
+    </div>
+    <div class="cookie-actions">
+      <button type="button" id="cookie-decline">Reject optional</button>
+      <button type="button" id="cookie-accept">Allow preferences</button>
+    </div>
+  </aside>
 </body>
 </html>
