@@ -25,6 +25,16 @@ async function loadRelease() {
     if (label) link.textContent = `${label} · ${bytes(asset.size)}`;
     link.hidden = false;
   }
+  const android = release.assets.find((asset) =>
+    asset.name === 'Velocear.apk' && asset.browser_download_url.startsWith(origin + 'download/')
+  );
+  if (android) {
+    const link = document.getElementById('android-download');
+    link.href = android.browser_download_url;
+    link.textContent = `Download Android APK ↓ · ${bytes(android.size)}`;
+    link.hidden = false;
+    document.getElementById('android-state').hidden = true;
+  }
   state.textContent = release.tag_name.replace('velocear-', '') + (release.prerelease ? ' · Preview release' : '');
   document.querySelector('#release-notes').href = origin + 'tag/' + encodeURIComponent(release.tag_name);
 }

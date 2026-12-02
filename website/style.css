@@ -66,3 +66,5 @@ button:focus-visible{outline:2px solid #e1c2ff;outline-offset:3px}
 .cookie-notice h2{font-size:1.05rem;letter-spacing:0}.cookie-notice p{font-size:.875rem;line-height:1.5;color:var(--dim);margin:7px 0 0}
 .cookie-actions{display:flex;flex-shrink:0;gap:8px;flex-wrap:wrap}.cookie-actions button{font-size:.85rem}
 @media(max-width:680px){.cookie-notice{flex-direction:column;align-items:flex-start;gap:12px}.cookie-actions button{padding:9px 12px}}
+@media(min-width:850px){.platforms{grid-template-columns:repeat(3,minmax(0,1fr))}}
+#android-state{font-size:.875rem}
