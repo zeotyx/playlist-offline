@@ -20,6 +20,11 @@ jobs:
           set -euo pipefail
           sudo chmod g+rw /dev/kvm
           sudo chgrp "$(id -gn)" /dev/kvm
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          tools=$(find "$sdk/cmdline-tools" -type f -name sdkmanager -print -quit)
+          test -n "$tools"
+          export PATH="$(dirname "$tools"):$sdk/emulator:$sdk/platform-tools:$PATH"
+          printf '%s\n' "$sdk/platform-tools" >> "$GITHUB_PATH"
           image="system-images;android-35;google_apis;x86_64"
           sdkmanager --install "$image" emulator platform-tools
           printf 'no\n' | avdmanager create avd --force --name velocear --package "$image"
