@@ -45,6 +45,7 @@ class Playlist {
   final String? soundCloudUrl, artwork;
   final PlaylistSource? catalogSource;
   final Uri? publicUrl;
+  final int? trackCount;
   const Playlist(
     this.id,
     this.name, {
@@ -52,6 +53,7 @@ class Playlist {
     this.artwork,
     this.catalogSource,
     this.publicUrl,
+    this.trackCount,
   });
   PlaylistSource get source =>
       catalogSource ??
@@ -232,6 +234,7 @@ class Deezer {
             catalogSource: PlaylistSource.deezer,
             publicUrl: Uri.https('www.deezer.com', '/playlist/${item['id']}'),
             artwork: item['picture_medium'] as String?,
+            trackCount: item['nb_tracks'] as int?,
           ),
     ];
   }
@@ -639,14 +642,24 @@ class TransferQueue {
   final _waiting = Queue<Completer<void>>();
 
   TransferQueue(this.limit);
+  bool cancelled = false;
+
+  void cancelPending() {
+    cancelled = true;
+    while (_waiting.isNotEmpty) {
+      _waiting.removeFirst().complete();
+    }
+  }
 
   Future<T> run<T>(Future<T> Function() transfer) async {
+    if (cancelled) throw const TransferCancelled();
     if (_active < limit) {
       _active++;
     } else {
       final ready = Completer<void>();
       _waiting.add(ready);
       await ready.future;
+      if (cancelled) throw const TransferCancelled();
     }
     try {
       return await transfer();
@@ -658,6 +671,10 @@ class TransferQueue {
       }
     }
   }
+}
+
+class TransferCancelled implements Exception {
+  const TransferCancelled();
 }
 
 class Catalogs {

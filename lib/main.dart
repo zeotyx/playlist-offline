@@ -106,6 +106,8 @@ class _LibraryState extends State<Library> {
   Track? get playing => currentTrack.value;
   List<Track> playbackQueue = [];
   final failedDownloads = <String>{};
+  List<Track> downloadBatch = [];
+  TransferQueue? activeTransfers;
   StreamSubscription<void>? completion;
   bool busy = false;
   int section = 0;
@@ -302,6 +304,14 @@ class _LibraryState extends State<Library> {
       var finished = 0;
       setState(() {
         downloadProgress = 0;
+        if (section != 3 || downloadBatch.isEmpty) {
+          downloadBatch = pending;
+        } else {
+          downloadBatch = {
+            for (final item in [...downloadBatch, ...pending]) item.id: item,
+          }.values.toList();
+        }
+        activeTransfers = transfers;
         message = 'Finding ${pending.length} tracks…';
       });
       await Future.wait(
@@ -320,6 +330,7 @@ class _LibraryState extends State<Library> {
         }),
       );
       downloadProgress = null;
+      activeTransfers = null;
       await save();
     }
     return selection.where((track) => file(track).existsSync()).length;
@@ -355,6 +366,9 @@ class _LibraryState extends State<Library> {
       } catch (error) {
         onlineError = error;
       }
+      if (source == null && transfers?.cancelled == true) {
+        throw const TransferCancelled();
+      }
       source ??= await Catalogs(jamendo.text.trim()).download(
         track,
         (extension) => file(track, extension),
@@ -368,6 +382,8 @@ class _LibraryState extends State<Library> {
         saved[track.id] = source;
         if (saveResult) await save();
       }
+    } on TransferCancelled {
+      status[track.id] = 'Cancelled before transfer';
     } catch (error) {
       failedDownloads.add(track.id);
       status[track.id] = error.toString().replaceFirst('Exception: ', '');
@@ -743,7 +759,9 @@ class _LibraryState extends State<Library> {
         .toList();
     final offline = offlineTracks.length;
     final active = previewPlaylist ?? availablePlaylists[selectedPlaylist];
-    final visible = section == 2
+    final visible = section == 3
+        ? downloadBatch
+        : section == 2
         ? <Track>[]
         : section == 1
         ? active?.tracks ?? offlineTracks
@@ -764,6 +782,8 @@ class _LibraryState extends State<Library> {
                 ],
               ] else if (section == 2) ...[
                 searchResultsPanel(),
+              ] else if (section == 3) ...[
+                downloadsHeader(),
               ] else if (active == null) ...[
                 Text(
                   'Available playlists',
@@ -813,7 +833,7 @@ class _LibraryState extends State<Library> {
                     style: TextStyle(color: colors.error),
                   ),
                 ),
-              if (section != 2) ...[
+              if (section < 2) ...[
                 const SizedBox(height: 28),
                 Row(
                   children: [
@@ -929,8 +949,9 @@ class _LibraryState extends State<Library> {
           padding: EdgeInsets.fromLTRB(padding, 0, padding, 24),
           sliver: SliverList.builder(
             itemCount: visible.length,
-            itemBuilder: (context, index) =>
-                trackRow(visible[index], playlist: active, queue: visible),
+            itemBuilder: (context, index) => section == 3
+                ? downloadRow(visible[index])
+                : trackRow(visible[index], playlist: active, queue: visible),
           ),
         ),
       ],
@@ -959,7 +980,7 @@ class _LibraryState extends State<Library> {
               top: 10,
               left: padding,
               right: padding,
-              child: glassHeader(context, offline),
+              child: glassHeader(context),
             ),
           ],
         ),
@@ -979,7 +1000,7 @@ class _LibraryState extends State<Library> {
       ? Duration.zero
       : const Duration(milliseconds: 220);
 
-  Widget glassHeader(BuildContext context, int offline) {
+  Widget glassHeader(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return ClipRRect(
       borderRadius: BorderRadius.circular(26),
@@ -1010,21 +1031,94 @@ class _LibraryState extends State<Library> {
               const SizedBox(width: 10),
               Expanded(child: playlistSearchField()),
               const SizedBox(width: 8),
-              Icon(
-                Icons.offline_pin_outlined,
-                size: 16,
-                color: colors.onSurfaceVariant,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                '$offline offline',
-                style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+              IconButton(
+                tooltip: activeTransfers == null
+                    ? 'Downloads'
+                    : 'Downloads in progress',
+                icon: Badge(
+                  isLabelVisible: activeTransfers != null,
+                  child: Icon(
+                    section == 3 ? Icons.download : Icons.download_outlined,
+                    size: 21,
+                  ),
+                ),
+                color: section == 3 ? colors.primary : colors.onSurfaceVariant,
+                onPressed: () {
+                  playlistSearchFocus.unfocus();
+                  setState(() => section = section == 3 ? 1 : 3);
+                },
               ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  Widget downloadsHeader() {
+    final files = downloadBatch
+        .where((track) => file(track).existsSync())
+        .length;
+    final failed = downloadBatch
+        .where((track) => failedDownloads.contains(track.id))
+        .toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Downloads', style: Theme.of(context).textTheme.headlineSmall),
+        const SizedBox(height: 8),
+        Text(
+          downloadBatch.isEmpty
+              ? 'Download tracks from a saved playlist to see them here.'
+              : '$files of ${downloadBatch.length} saved offline',
+        ),
+        const SizedBox(height: 8),
+        if (activeTransfers != null)
+          OutlinedButton(
+            onPressed: activeTransfers!.cancelled
+                ? null
+                : () => setState(() {
+                    activeTransfers!.cancelPending();
+                    message = 'Waiting for active downloads to finish.';
+                  }),
+            child: const Text('Cancel pending'),
+          )
+        else if (failed.isNotEmpty)
+          TextButton.icon(
+            onPressed: busy
+                ? null
+                : () => run(() async {
+                    final saved = await downloadTracks(failed);
+                    message =
+                        '$saved of ${failed.length} retried tracks saved.';
+                  }),
+            icon: const Icon(Icons.refresh_rounded),
+            label: Text('Retry failed (${failed.length})'),
+          ),
+      ],
+    );
+  }
+
+  Widget downloadRow(Track track) {
+    final offline = file(track).existsSync();
+    return ListTile(
+      leading: cover(track.artwork, 42),
+      title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(offline ? 'Saved offline' : status[track.id] ?? 'Pending'),
+      trailing: offline ? const Icon(Icons.check_circle_outline) : null,
+    );
+  }
+
+  String playlistSearchSummary(Playlist playlist) {
+    final saved = availablePlaylists['${playlist.source.name}:${playlist.id}'];
+    final total = saved?.tracks.length ?? playlist.trackCount;
+    final offline =
+        saved?.tracks.where((track) => file(track).existsSync()).length ?? 0;
+    return [
+      playlist.source.label,
+      if (total != null) '$total tracks',
+      if (saved != null) offline > 0 ? '$offline offline' : 'Saved',
+    ].join(' · ');
   }
 
   Widget navigationDock(ColorScheme colors) {
@@ -1067,7 +1161,10 @@ class _LibraryState extends State<Library> {
                 AnimatedAlign(
                   duration: interfaceMotion(context),
                   curve: Curves.easeOutCubic,
-                  alignment: Alignment(-1 + 2 * section / 3, 0),
+                  alignment: Alignment(
+                    -1 + 2 * (section == 3 ? 1 : section) / 3,
+                    0,
+                  ),
                   child: FractionallySizedBox(
                     widthFactor: .25,
                     child: Container(
@@ -1385,13 +1482,7 @@ class _LibraryState extends State<Library> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                subtitle: Text(
-                  availablePlaylists.containsKey(
-                        '${playlist.source.name}:${playlist.id}',
-                      )
-                      ? 'Saved · ${playlist.source.label}'
-                      : 'Playlist · ${playlist.source.label}',
-                ),
+                subtitle: Text(playlistSearchSummary(playlist)),
                 onTap: busy
                     ? null
                     : () => run(() => load(playlist, preview: true)),
@@ -1758,10 +1849,11 @@ class _LibraryState extends State<Library> {
                   child: cover(current.artwork, 240),
                 ),
                 replay: () => play(current),
-                previous: canSkip(-1) ? () => run(() => skipTrack(-1)) : null,
-                next: canSkip(1) ? () => run(() => skipTrack(1)) : null,
+                previous: () => run(() => skipTrack(-1)),
+                next: () => run(() => skipTrack(1)),
                 queue: List.of(playbackQueue),
                 playQueued: (item) => run(() => play(item)),
+                reorderQueue: (order) => playbackQueue = List.of(order),
               );
             },
           ),
@@ -1844,6 +1936,7 @@ class NowPlaying extends StatefulWidget {
   final VoidCallback? previous, next;
   final List<Track> queue;
   final ValueChanged<Track> playQueued;
+  final ValueChanged<List<Track>> reorderQueue;
   const NowPlaying({
     super.key,
     required this.track,
@@ -1856,6 +1949,7 @@ class NowPlaying extends StatefulWidget {
     this.next,
     required this.queue,
     required this.playQueued,
+    required this.reorderQueue,
   });
 
   @override
@@ -1868,6 +1962,7 @@ class _NowPlayingState extends State<NowPlaying> {
   late final Future<WritingCredits?> authors = credits.then(
     (details) => songwritingCredits(widget.track, details?['isrc']),
   );
+  late final orderedQueue = List<Track>.of(widget.queue);
   final activeLyricKey = GlobalKey();
   int? followedLine;
   double? seeking;
@@ -2287,7 +2382,13 @@ class _NowPlayingState extends State<NowPlaying> {
                         children: [
                           IconButton(
                             tooltip: "Previous track",
-                            onPressed: widget.previous,
+                            onPressed:
+                                orderedQueue.indexWhere(
+                                      (item) => item.id == track.id,
+                                    ) >
+                                    0
+                                ? widget.previous
+                                : null,
                             icon: const Icon(Icons.skip_previous_rounded),
                           ),
                           IconButton.filled(
@@ -2310,7 +2411,13 @@ class _NowPlayingState extends State<NowPlaying> {
                           ),
                           IconButton(
                             tooltip: 'Next track',
-                            onPressed: widget.next,
+                            onPressed:
+                                orderedQueue.indexWhere(
+                                      (item) => item.id == track.id,
+                                    ) <
+                                    orderedQueue.length - 1
+                                ? widget.next
+                                : null,
                             icon: const Icon(Icons.skip_next_rounded),
                           ),
                         ],
@@ -2318,6 +2425,45 @@ class _NowPlayingState extends State<NowPlaying> {
                     },
                   ),
                 ),
+                if (orderedQueue.length > 1)
+                  ExpansionTile(
+                    title: Text('Play queue · ${orderedQueue.length} tracks'),
+                    children: [
+                      ReorderableListView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        buildDefaultDragHandles: false,
+                        itemCount: orderedQueue.length,
+                        onReorder: (from, to) {
+                          setState(() {
+                            final item = orderedQueue.removeAt(from);
+                            orderedQueue.insert(to > from ? to - 1 : to, item);
+                          });
+                          widget.reorderQueue(orderedQueue);
+                        },
+                        itemBuilder: (context, index) {
+                          final item = orderedQueue[index];
+                          return ListTile(
+                            key: ValueKey(item.id),
+                            dense: true,
+                            selected: item.id == track.id,
+                            title: Text(item.title),
+                            subtitle: Text(item.artist),
+                            onTap: item.id == track.id
+                                ? null
+                                : () => widget.playQueued(item),
+                            trailing: ReorderableDragStartListener(
+                              index: index,
+                              child: const Tooltip(
+                                message: 'Drag to reorder',
+                                child: Icon(Icons.drag_handle_rounded),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
                 const SizedBox(height: 22),
                 Row(
                   children: [
@@ -2334,22 +2480,6 @@ class _NowPlayingState extends State<NowPlaying> {
                 const SizedBox(height: 10),
                 lyricsPanel(),
                 const SizedBox(height: 24),
-                if (widget.queue.length > 1)
-                  ExpansionTile(
-                    title: Text('Play queue · ${widget.queue.length} tracks'),
-                    children: [
-                      for (final item in widget.queue)
-                        ListTile(
-                          dense: true,
-                          selected: item.id == track.id,
-                          title: Text(item.title),
-                          subtitle: Text(item.artist),
-                          onTap: item.id == track.id
-                              ? null
-                              : () => widget.playQueued(item),
-                        ),
-                    ],
-                  ),
                 entrance(creditPanel(), delay: 120),
               ],
             ),
