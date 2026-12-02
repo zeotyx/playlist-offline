@@ -1,0 +1,46 @@
+name: Verify Android preview
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Get the published APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download velocear-v1.1.0-beta.1 --pattern Velocear.apk --pattern Velocear.apk.sha256
+          sha256sum -c Velocear.apk.sha256
+      - name: Start an Android emulator
+        run: |
+          set -euo pipefail
+          sudo chmod g+rw /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          image="system-images;android-35;google_apis;x86_64"
+          sdkmanager --install "$image" emulator platform-tools
+          printf 'no\n' | avdmanager create avd --force --name velocear --package "$image"
+          nohup emulator -avd velocear -no-window -no-audio -no-snapshot -gpu swiftshader_indirect > /tmp/velocear-emulator.log 2>&1 &
+          timeout 240 adb wait-for-device
+          for attempt in {1..120}; do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then exit 0; fi
+            sleep 2
+          done
+          tail -30 /tmp/velocear-emulator.log
+          exit 1
+      - name: Install and open Velocear
+        run: |
+          adb shell input keyevent 82
+          adb install Velocear.apk
+          adb shell am start -W -n com.playlistoffline.playlist_offline/.MainActivity | tee /tmp/velocear-launch
+          grep -q 'Status: ok' /tmp/velocear-launch
+          for attempt in {1..8}; do
+            adb shell uiautomator dump /sdcard/velocear.xml >/dev/null
+            if adb shell cat /sdcard/velocear.xml | grep -q 'Search playlists'; then exit 0; fi
+            sleep 2
+          done
+          adb logcat -d -s AndroidRuntime flutter
+          exit 1
