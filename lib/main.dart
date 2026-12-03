@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
@@ -95,6 +96,10 @@ class _LibraryState extends State<Library> {
   Duration position = Duration.zero;
   Duration playingDuration = Duration.zero;
   int crossfadeSeconds = 0;
+  bool mixingQueue = false;
+  int get transitionSeconds =>
+      mixingQueue && crossfadeSeconds == 0 ? 6 : crossfadeSeconds;
+  bool get alignMixBeats => Platform.isLinux && (mixingQueue || beatMix);
   bool volumeLeveling = false;
   final trackGains = <String, Future<double>>{};
   double activeGain = 1;
@@ -588,6 +593,7 @@ class _LibraryState extends State<Library> {
       crossfadeSeconds = (data['crossfade'] as int? ?? 0).clamp(0, 10);
       offlineAutoplay = data['autoplay'] == true;
       beatMix = data['beatMix'] == true;
+      mixingQueue = data['mixingQueue'] == true;
       volumeLeveling = data['volumeLeveling'] == true;
       shuffle = ShuffleStyle.values.firstWhere(
         (mode) => mode.name == data['shuffle'],
@@ -615,6 +621,7 @@ class _LibraryState extends State<Library> {
           'crossfade': crossfadeSeconds,
           'autoplay': offlineAutoplay,
           'beatMix': beatMix,
+          'mixingQueue': mixingQueue,
           'volumeLeveling': volumeLeveling,
           'shuffle': shuffle.name,
           'repeat': repeat.name,
@@ -666,21 +673,28 @@ class _LibraryState extends State<Library> {
           remaining > const Duration(milliseconds: 350) &&
           deck.state == PlayerState.playing) {
         final next = nextTrack(1, automatic: true);
-        if (next != null && crossfadeSeconds > 0) {
-          if (beatMix && Platform.isLinux) {
+        final seconds = transitionSeconds;
+        if (next != null && seconds > 0) {
+          if (alignMixBeats) {
             unawaited(prepareBeatCue(next));
           }
           final threshold =
               beatCue?.transitionAt ??
-              playingDuration - Duration(seconds: crossfadeSeconds);
+              playingDuration -
+                  Duration(
+                    milliseconds: math.min(
+                      seconds * 1000,
+                      playingDuration.inMilliseconds ~/ 2,
+                    ),
+                  );
           if (elapsed >= threshold &&
-              remaining <= Duration(seconds: crossfadeSeconds + 1)) {
+              remaining <= Duration(seconds: seconds + 1)) {
             unawaited(
               fadeInto(next, remaining, incomingAt: beatCue?.incomingAt),
             );
           }
         } else if (next != null &&
-            crossfadeSeconds == 0 &&
+            seconds == 0 &&
             remaining <= const Duration(seconds: 3) &&
             fadePlayer == null) {
           unawaited(preloadNext(next));
@@ -749,7 +763,7 @@ class _LibraryState extends State<Library> {
     final current = playing;
     if (current == null || playingDuration <= const Duration(seconds: 14))
       return;
-    final key = '${current.id}:${next.id}:$crossfadeSeconds';
+    final key = '${current.id}:${next.id}:$transitionSeconds';
     if (beatAnalysisKey == key) return;
     beatAnalysisKey = key;
     beatCue = null;
@@ -761,7 +775,7 @@ class _LibraryState extends State<Library> {
     ]);
     if (!mounted ||
         beatAnalysisKey != key ||
-        !beatMix ||
+        !alignMixBeats ||
         grids[0] == null ||
         grids[1] == null)
       return;
@@ -770,7 +784,7 @@ class _LibraryState extends State<Library> {
       incoming: grids[1]!,
       outgoingWindowStart: tail,
       total: duration,
-      crossfadeSeconds: crossfadeSeconds,
+      crossfadeSeconds: transitionSeconds,
     );
   }
 
@@ -835,8 +849,8 @@ class _LibraryState extends State<Library> {
           1.0,
         );
         await Future.wait([
-          outgoing.setVolume(activeGain * (1 - gain)),
-          incoming.setVolume(incomingGain * gain),
+          outgoing.setVolume(activeGain * math.cos(gain * math.pi / 2)),
+          incoming.setVolume(incomingGain * math.sin(gain * math.pi / 2)),
         ]);
         await Future<void>.delayed(const Duration(milliseconds: 70));
       }
@@ -865,7 +879,12 @@ class _LibraryState extends State<Library> {
     }
   }
 
-  Future<void> play(Track track, {List<Track>? queue, Duration? start}) async {
+  Future<void> play(
+    Track track, {
+    List<Track>? queue,
+    Duration? start,
+    bool mix = false,
+  }) async {
     if (changingTrack) return;
     changingTrack = true;
     sleepExpired = false;
@@ -884,11 +903,12 @@ class _LibraryState extends State<Library> {
       if (sleepExpired) await player.pause();
       if (!mounted) return;
       if (queue != null) {
+        mixingQueue = mix;
         final available = {
           for (final item in queue)
             if (file(item).existsSync()) item.id: item,
         }.values;
-        playbackQueue = shuffle == ShuffleStyle.off
+        playbackQueue = mix || shuffle == ShuffleStyle.off
             ? available.toList()
             : orderPlayback(
                 available,
@@ -968,16 +988,22 @@ class _LibraryState extends State<Library> {
       Duration(minutes: minutes),
       recent: recentTrackIds,
     );
-    if (mix.isEmpty)
+    if (mix.isEmpty) {
       throw Exception('Save tracks with a known duration to make a mix.');
-    final mode = shuffle;
-    shuffle = ShuffleStyle.off;
-    try {
-      await play(mix.first, queue: mix);
-    } finally {
-      shuffle = mode;
-      storePlayback();
     }
+    await play(mix.first, queue: mix, mix: true);
+  }
+
+  Future<void> mixPlaylist(List<Track> tracks) async {
+    final mix = orderPlayback(
+      {
+        for (final track in tracks)
+          if (file(track).existsSync()) track.id: track,
+      }.values,
+      ShuffleStyle.smart,
+      recent: recentTrackIds,
+    );
+    if (mix.length >= 2) await play(mix.first, queue: mix, mix: true);
   }
 
   @override
@@ -1246,7 +1272,12 @@ class _LibraryState extends State<Library> {
               const SizedBox(height: 8),
               DropdownButtonFormField<int>(
                 initialValue: crossfadeSeconds,
-                decoration: const InputDecoration(labelText: 'Crossfade'),
+                decoration: const InputDecoration(
+                  labelText: 'Crossfade',
+                  prefixIcon: Icon(Icons.linear_scale_rounded),
+                  helperText:
+                      'Mixes use 6 seconds when regular crossfade is off.',
+                ),
                 items: [
                   for (final seconds in [0, 2, 4, 6, 8, 10])
                     DropdownMenuItem(
@@ -1273,6 +1304,7 @@ class _LibraryState extends State<Library> {
               if (Platform.isLinux)
                 StatefulBuilder(
                   builder: (context, update) => SwitchListTile(
+                    secondary: const Icon(Icons.equalizer_rounded),
                     title: const Text('Beat-aware crossfade'),
                     subtitle: const Text(
                       'Uses FFmpeg on downloaded tracks with a similar tempo.',
@@ -1413,7 +1445,6 @@ class _LibraryState extends State<Library> {
     final offlineTracks = allTracks.values
         .where((track) => file(track).existsSync())
         .toList();
-    final offline = offlineTracks.length;
     final active = previewPlaylist ?? availablePlaylists[selectedPlaylist];
     final albumGroups = <String, List<Track>>{};
     for (final track in offlineTracks) {
@@ -1472,8 +1503,9 @@ class _LibraryState extends State<Library> {
                         ),
                     ],
                     child: const ListTile(
-                      leading: Icon(Icons.shuffle_rounded),
+                      leading: Icon(Icons.multitrack_audio_rounded),
                       title: Text('Offline trip mix'),
+                      subtitle: Text('Shuffled tracks with smooth transitions'),
                       trailing: Icon(Icons.chevron_right),
                     ),
                   ),
@@ -1548,8 +1580,7 @@ class _LibraryState extends State<Library> {
                     style: TextStyle(color: colors.error),
                   ),
                 ),
-              if (section == 0 ||
-                  (section == 1 && (active != null || libraryTab != 0))) ...[
+              if (section == 1 && (active != null || libraryTab != 0)) ...[
                 const SizedBox(height: 28),
                 Row(
                   children: [
@@ -1564,18 +1595,6 @@ class _LibraryState extends State<Library> {
                         ),
                       ),
                     ),
-                    if (offline < tracks.length && section == 0)
-                      TextButton.icon(
-                        onPressed: busy
-                            ? null
-                            : () => run(() async {
-                                final available = await downloadTracks(tracks);
-                                message =
-                                    '$available of ${tracks.length} tracks available offline.';
-                              }),
-                        icon: const Icon(Icons.download_rounded, size: 18),
-                        label: const Text('Download all'),
-                      ),
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -1664,7 +1683,7 @@ class _LibraryState extends State<Library> {
         SliverPadding(
           padding: EdgeInsets.fromLTRB(padding, 0, padding, 24),
           sliver: SliverList.builder(
-            itemCount: visible.length,
+            itemCount: section == 0 ? 0 : visible.length,
             itemBuilder: (context, index) => section == 3
                 ? downloadRow(visible[index])
                 : trackRow(visible[index], playlist: active, queue: visible),
@@ -2831,6 +2850,13 @@ class _LibraryState extends State<Library> {
                 label: const Text('Save playlist'),
               ),
             if (!preview) ...[
+              OutlinedButton.icon(
+                onPressed: busy || count < 2
+                    ? null
+                    : () => run(() => mixPlaylist(tracks)),
+                icon: const Icon(Icons.multitrack_audio_rounded),
+                label: const Text('Play mix'),
+              ),
               FilledButton.icon(
                 onPressed:
                     busy ||
@@ -3114,6 +3140,7 @@ class _LibraryState extends State<Library> {
                 ),
                 replay: togglePlayback,
                 sleepTimer: showSleepTimer,
+                mixingQueue: mixingQueue,
                 seek: seekTrack,
                 previous: () => playSafely(() => skipTrack(-1)),
                 next: () => playSafely(() => skipTrack(1)),
@@ -3219,6 +3246,7 @@ class NowPlaying extends StatefulWidget {
   final Widget artwork;
   final Future<void> Function() replay;
   final Future<void> Function(BuildContext)? sleepTimer;
+  final bool mixingQueue;
   final Future<void> Function(Duration) seek;
   final VoidCallback? previous, next;
   final List<Track> queue;
@@ -3238,6 +3266,7 @@ class NowPlaying extends StatefulWidget {
     required this.artwork,
     required this.replay,
     this.sleepTimer,
+    this.mixingQueue = false,
     required this.seek,
     this.previous,
     this.next,
@@ -3678,6 +3707,14 @@ class _NowPlayingState extends State<NowPlaying> {
       appBar: AppBar(
         title: const Text('Now playing'),
         actions: [
+          if (widget.mixingQueue)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 8),
+              child: Tooltip(
+                message: 'Mix with smooth transitions',
+                child: Icon(Icons.multitrack_audio_rounded),
+              ),
+            ),
           if (widget.sleepTimer case final showTimer?)
             IconButton(
               tooltip: 'Sleep timer',

@@ -257,3 +257,16 @@ button:focus-visible{outline:2px solid #e1c2ff;outline-offset:3px}
 .release-history p {
   margin: 4px 0 0;
 }
+
+.upcoming-release {
+  margin-top: 20px;
+  padding: 18px 20px;
+  background: var(--panel);
+  border-left: 3px solid var(--mint);
+  border-radius: 0 12px 12px 0;
+}
+.upcoming-release p {
+  color: var(--dim);
+  margin: 8px 0 0;
+  line-height: 1.55;
+}
