@@ -137,6 +137,7 @@ class _LibraryState extends State<Library> {
   AudioPlayer player = AudioPlayer();
   AudioPlayer? fadePlayer;
   String? preloadedId;
+  final Map<String, File> recentAudioCache = {};
   StreamSubscription<Duration>? positionUpdates;
   StreamSubscription<Duration>? durationUpdates;
   StreamSubscription<PlayerState>? mediaStateUpdates;
@@ -942,13 +943,20 @@ class _LibraryState extends State<Library> {
   }
 
   Future<void> preloadNext(Track track) async {
-    if (!file(track).existsSync()) return;
     final revision = playbackRevision;
     final incoming = AudioPlayer();
     preparingTransition = true;
     fadePlayer = incoming;
     try {
-      await incoming.setSource(DeviceFileSource(file(track).path));
+      final nextFile = file(track);
+      if (nextFile.existsSync()) {
+        await incoming.setSource(DeviceFileSource(nextFile.path));
+      } else {
+        final match = await Catalogs(jamendo.text.trim())
+            .resolvePlayable(track);
+        if (match == null) return;
+        await incoming.setSource(UrlSource(match.url.toString()));
+      }
       if (mounted && revision == playbackRevision) preloadedId = track.id;
     } catch (_) {
       if (mounted && revision == playbackRevision) await cancelFade();
@@ -1126,11 +1134,33 @@ class _LibraryState extends State<Library> {
       if (sleepAfterTrack != track.id) sleepAfterTrack = null;
       final gain = await playbackGain(track);
       if (!mounted || sleepExpired) return;
-      await player.play(
-        DeviceFileSource(file(track).path),
-        position: start,
-        volume: gain * playbackVolume,
-      );
+      Source source = DeviceFileSource(file(track).path);
+      if (!file(track).existsSync()) {
+        final match = await Catalogs(jamendo.text.trim())
+            .resolvePlayable(track);
+        if (match != null) {
+          source = UrlSource(match.url.toString());
+        } else {
+          final cache = await getTemporaryDirectory();
+          final audio =
+              recentAudioCache[track.id] ??
+              File(
+                '${cache.path}/velocear-${Uri.encodeComponent(track.id)}.mp3',
+              );
+          if (!await audio.exists()) {
+            final found = await downloadDesktopAudio(track, audio);
+            if (found == null)
+              throw Exception('No playable audio source found for this track.');
+          }
+          recentAudioCache[track.id] = audio;
+          while (recentAudioCache.length > 8) {
+            final oldest = recentAudioCache.keys.first;
+            recentAudioCache.remove(oldest);
+          }
+          source = DeviceFileSource(audio.path);
+        }
+      }
+      await player.play(source, position: start, volume: gain * playbackVolume);
       if (!mounted) return;
       activeGain = gain;
       if (sleepExpired) await player.pause();
@@ -1139,10 +1169,7 @@ class _LibraryState extends State<Library> {
         mixingQueue = mix;
         mixedPlaylistId = mix ? playlistId : null;
         showPlaylistMix = true;
-        final available = {
-          for (final item in queue)
-            if (file(item).existsSync()) item.id: item,
-        }.values;
+        final available = {for (final item in queue) item.id: item}.values;
         playbackQueue = mix || shuffle == ShuffleStyle.off
             ? available.toList()
             : orderPlayback(
@@ -3467,15 +3494,13 @@ class _LibraryState extends State<Library> {
           ? null
           : picking
           ? toggle
-          : available
-          ? () => run(
+          : () => run(
               () => play(
                 track,
                 queue: mix ? null : queue,
                 playlistId: mix || playlist == null ? null : selectedPlaylist,
               ),
-            )
-          : null,
+            ),
       trailing: picking
           ? Checkbox(
               value: selectedTracks.contains(track.id),

@@ -690,6 +690,47 @@ class Catalogs {
   final String jamendoId;
   const Catalogs(this.jamendoId);
 
+  static final Map<String, ({Uri url, DateTime expires})> _sourceCache = {};
+
+  Future<Match?> resolvePlayable(Track track) async {
+    final cached = _sourceCache[track.id];
+    if (cached != null && cached.expires.isAfter(DateTime.now())) {
+      return Match(
+        'Cached public audio',
+        track.title,
+        track.artist,
+        track.seconds,
+        cached.url,
+      );
+    }
+    final lookups = <Future<List<Match>>>[
+      publicAudio(track),
+      if (jamendoId.isNotEmpty) jamendo(track),
+    ];
+    final pending = lookups
+        .map(
+          (future) => future
+              .then((items) => items.where((m) => m.matches(track)).toList())
+              .catchError((_) => <Match>[]),
+        )
+        .toList();
+    while (pending.isNotEmpty) {
+      final winner = await Future.any(
+        pending.map((future) => future.then((items) => (future, items))),
+      );
+      pending.remove(winner.$1);
+      if (winner.$2.isNotEmpty) {
+        final match = winner.$2.first;
+        _sourceCache[track.id] = (
+          url: match.url,
+          expires: DateTime.now().add(const Duration(minutes: 20)),
+        );
+        return match;
+      }
+    }
+    return null;
+  }
+
   Future<List<Match>> publicAudio(Track track) async {
     if (track.title.trim().isEmpty ||
         track.artist.trim().isEmpty ||
@@ -704,75 +745,93 @@ class Catalogs {
         'q':
             'mediatype:audio AND creator:$artist AND (title:$title OR collection:freemusicarchive)',
         'fl[]': 'identifier',
-        'rows': '8',
+        'rows': '12',
         'output': 'json',
       }),
     );
     final docs = page['response']?['docs'];
     if (docs is! List) throw Exception('Public audio search is unavailable.');
+    final identifiers = docs
+        .whereType<Map<String, dynamic>>()
+        .map((doc) => doc['identifier'])
+        .whereType<String>()
+        .where(
+          (id) =>
+              RegExp(r'^[A-Za-z0-9._-]+$').hasMatch(id) &&
+              id != '.' &&
+              id != '..',
+        )
+        .toSet()
+        .take(8)
+        .toList();
+    // Archive metadata requests are independent. Bound concurrency to avoid
+    // overloading Archive while removing the old serial network wait.
+    final results = await Future.wait(
+      identifiers.map((id) async {
+        try {
+          return await _archiveMatches(id, track);
+        } catch (_) {
+          return <Match>[];
+        }
+      }),
+    );
+    return results.expand((matches) => matches).toList();
+  }
+
+  Future<List<Match>> _archiveMatches(String id, Track track) async {
+    final item = await getJson(Uri.https('archive.org', '/metadata/$id'));
+    final metadata = item['metadata'];
+    final files = item['files'];
+    if (metadata is! Map || files is! List) return [];
+    final restricted = metadata['access-restricted-item'];
+    if (restricted == true || restricted == 'true' || item['is_dark'] == true)
+      return [];
     final results = <Match>[];
-    for (final doc in docs.whereType<Map<String, dynamic>>()) {
-      final id = doc['identifier'];
-      if (id is! String ||
-          !RegExp(r'^[A-Za-z0-9._-]+$').hasMatch(id) ||
-          id == '.' ||
-          id == '..')
+    for (final file in files.whereType<Map<String, dynamic>>()) {
+      final license = Uri.tryParse(
+        (file['licenseurl'] ?? metadata['licenseurl']).toString(),
+      );
+      if (license == null ||
+          !{
+            'creativecommons.org',
+            'www.creativecommons.org',
+          }.contains(license.host) ||
+          !RegExp(
+            r'^/(licenses/(by|by-sa|by-nd|by-nc|by-nc-sa|by-nc-nd)/|publicdomain/(zero|mark)/)',
+          ).hasMatch(license.path))
         continue;
-      final item = await getJson(Uri.https('archive.org', '/metadata/$id'));
-      final metadata = item['metadata'];
-      final files = item['files'];
-      if (metadata is! Map || files is! List) continue;
-      final restricted = metadata['access-restricted-item'];
-      if (restricted == true || restricted == 'true' || item['is_dark'] == true)
+      final name = file['name'];
+      final title = file['title'] ?? metadata['title'];
+      final artist = file['artist'] ?? file['creator'] ?? metadata['creator'];
+      final length = file['length'].toString().split(':');
+      final values = length.map(double.tryParse).toList();
+      if (name is! String ||
+          !RegExp(
+            r'\.(mp3|wav|flac|m4a)$',
+            caseSensitive: false,
+          ).hasMatch(name) ||
+          file['private'] == true ||
+          file['private'] == 'true' ||
+          title is! String ||
+          artist is! String ||
+          values.any((v) => v == null || !v.isFinite || v < 0))
         continue;
-      for (final file in files.whereType<Map<String, dynamic>>()) {
-        final license = Uri.tryParse(
-          (file['licenseurl'] ?? metadata['licenseurl']).toString(),
-        );
-        if (license == null ||
-            !{
-              'creativecommons.org',
-              'www.creativecommons.org',
-            }.contains(license.host) ||
-            !RegExp(
-              r'^/(licenses/(by|by-sa|by-nd|by-nc|by-nc-sa|by-nc-nd)/|publicdomain/(zero|mark)/)',
-            ).hasMatch(license.path))
-          continue;
-        final name = file['name'];
-        final title = file['title'] ?? metadata['title'];
-        final artist = file['artist'] ?? file['creator'] ?? metadata['creator'];
-        final length = file['length'].toString().split(':');
-        final values = length.map(double.tryParse).toList();
-        if (name is! String ||
-            !RegExp(
-              r'\.(mp3|wav|flac|m4a)$',
-              caseSensitive: false,
-            ).hasMatch(name) ||
-            file['private'] == true ||
-            file['private'] == 'true' ||
-            title is! String ||
-            artist is! String ||
-            values.any((v) => v == null || !v.isFinite || v < 0))
-          continue;
-        final path = name.split('/');
-        if (path.any((part) => part.isEmpty || part == '.' || part == '..'))
-          continue;
-        final seconds = values
-            .fold<double>(0, (sum, v) => sum * 60 + v!)
-            .round();
-        final match = Match(
-          'Public audio',
-          title,
-          artist,
-          seconds,
-          Uri(
-            scheme: 'https',
-            host: 'archive.org',
-            pathSegments: ['download', id, ...path],
-          ),
-        );
-        if (match.matches(track)) results.add(match);
-      }
+      final path = name.split('/');
+      if (path.any((part) => part.isEmpty || part == '.' || part == '..'))
+        continue;
+      final seconds = values.fold<double>(0, (sum, v) => sum * 60 + v!).round();
+      final match = Match(
+        'Public audio',
+        title,
+        artist,
+        seconds,
+        Uri(
+          scheme: 'https',
+          host: 'archive.org',
+          pathSegments: ['download', id, ...path],
+        ),
+      );
+      if (match.matches(track)) results.add(match);
     }
     return results;
   }
