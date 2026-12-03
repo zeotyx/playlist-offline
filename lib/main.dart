@@ -2441,19 +2441,24 @@ class _LibraryState extends State<Library> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                subtitle: Text(playlistSearchSummary(playlist)),
+                subtitle: Text(
+                  playlistSearchSummary(playlist),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
                 onTap: busy
                     ? null
                     : () => run(() => load(playlist, preview: true)),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    TextButton(
-                      onPressed: busy
-                          ? null
-                          : () => run(() => load(playlist, preview: true)),
-                      child: const Text('Preview'),
-                    ),
+                    if (MediaQuery.sizeOf(context).width >= 440)
+                      TextButton(
+                        onPressed: busy
+                            ? null
+                            : () => run(() => load(playlist, preview: true)),
+                        child: const Text('Preview'),
+                      ),
                     IconButton(
                       tooltip: 'Save playlist',
                       onPressed:
