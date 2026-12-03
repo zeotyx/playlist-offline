@@ -185,7 +185,8 @@ class _LibraryState extends State<Library> {
   final pinnedPlaylists = <String>{};
   int get transitionSeconds =>
       mixingQueue && crossfadeSeconds == 0 ? 6 : crossfadeSeconds;
-  bool get alignMixBeats => Platform.isLinux && (mixingQueue || beatMix);
+  bool get alignMixBeats =>
+      supportsDesktopAudioTools && (mixingQueue || beatMix);
   bool volumeLeveling = false;
   final trackGains = <String, Future<double>>{};
   double activeGain = 1;
@@ -194,7 +195,7 @@ class _LibraryState extends State<Library> {
   bool sleepExpired = false;
 
   Future<double> playbackGain(Track track) async {
-    if (!volumeLeveling || !Platform.isLinux) return 1;
+    if (!volumeLeveling || !supportsDesktopAudioTools) return 1;
     final audio = file(track);
     final stat = await audio.stat();
     final key = '${audio.path}:${stat.modified}:${stat.size}';
@@ -436,7 +437,7 @@ class _LibraryState extends State<Library> {
     File withExtension(String extension) =>
         File('${widget.folder.path}/${track.id}.$extension');
     if (extension != null) return withExtension(extension);
-    for (final format in ['mp3', 'wav', 'flac', 'm4a']) {
+    for (final format in Catalogs.audioExtensions) {
       final candidate = withExtension(format);
       if (candidate.existsSync()) return candidate;
     }
@@ -696,6 +697,14 @@ class _LibraryState extends State<Library> {
       failedDownloads.remove(track.id);
       status[track.id] = 'Searching…';
     });
+    void updateProgress(int? progress) {
+      if (!mounted) return;
+      final label = progress == null
+          ? 'Downloading audio…'
+          : 'Downloading $progress%';
+      if (status[track.id] != label) setState(() => status[track.id] = label);
+    }
+
     try {
       Object? onlineError;
       String? source;
@@ -704,14 +713,7 @@ class _LibraryState extends State<Library> {
           track,
           file(track, 'mp3'),
           transfers: transfers,
-          onProgress: (progress) {
-            if (!mounted) return;
-            final label = progress == null
-                ? 'Finishing audio…'
-                : 'Downloading $progress%';
-            if (status[track.id] != label)
-              setState(() => status[track.id] = label);
-          },
+          onProgress: updateProgress,
         );
       } catch (error) {
         onlineError = error;
@@ -723,6 +725,7 @@ class _LibraryState extends State<Library> {
         track,
         (extension) => file(track, extension),
         transfers: transfers,
+        onProgress: updateProgress,
       );
       if (source == null && onlineError != null) throw onlineError;
       if (source == null) {
@@ -744,7 +747,7 @@ class _LibraryState extends State<Library> {
   Future<void> importFiles() async {
     final result = await FilePicker.pickFiles(
       type: FileType.custom,
-      allowedExtensions: ['mp3'],
+      allowedExtensions: Catalogs.audioExtensions,
     );
     for (final item in result) {
       final path = item.path;
@@ -756,8 +759,11 @@ class _LibraryState extends State<Library> {
         0,
         '',
       );
-      final temporary = await File(path).copy('${file(track).path}.part');
-      await temporary.rename(file(track).path);
+      final extension = item.name.split('.').last.toLowerCase();
+      if (!Catalogs.audioExtensions.contains(extension)) continue;
+      final destination = file(track, extension);
+      final temporary = await File(path).copy('${destination.path}.part');
+      await temporary.rename(destination.path);
       tracks.add(track);
       saved[track.id] = 'Local file';
       await save();
@@ -1491,7 +1497,7 @@ class _LibraryState extends State<Library> {
                   storePlayback();
                 },
               ),
-              if (Platform.isLinux)
+              if (supportsDesktopAudioTools)
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Volume leveling'),
@@ -1536,7 +1542,7 @@ class _LibraryState extends State<Library> {
                   },
                 ),
               ),
-              if (Platform.isLinux)
+              if (supportsDesktopAudioTools)
                 StatefulBuilder(
                   builder: (context, update) => SwitchListTile(
                     secondary: const Icon(Icons.equalizer_rounded),
@@ -1585,7 +1591,7 @@ class _LibraryState extends State<Library> {
                       Navigator.pop(sheetContext);
                       run(importFiles);
                     },
-                    child: const Text('Import MP3s'),
+                    child: const Text('Import audio files'),
                   ),
                   TextButton(
                     onPressed: () {
@@ -2524,15 +2530,44 @@ class _LibraryState extends State<Library> {
     await save();
   }
 
+  Future<void> attachAudioLink(Track track) async {
+    final link = await showDialog<String>(
+      context: context,
+      builder: (context) => const DirectAudioLinkDialog(),
+    );
+    if (!mounted || link == null) return;
+    final url = Uri.tryParse(link.trim());
+    if (url == null) throw Exception('Enter a direct HTTPS audio link.');
+    try {
+      await Catalogs.saveAudio(
+        url,
+        (extension) => file(track, extension),
+        onProgress: (progress) {
+          if (!mounted) return;
+          final label = progress == null
+              ? 'Downloading audio…'
+              : 'Downloading $progress%';
+          if (status[track.id] != label)
+            setState(() => status[track.id] = label);
+        },
+      );
+    } finally {
+      status.remove(track.id);
+    }
+    saved[track.id] = 'Direct audio link';
+    failedDownloads.remove(track.id);
+    await save();
+  }
+
   Future<void> attachAudio(Track track) async {
     final files = await FilePicker.pickFiles(
       type: FileType.custom,
-      allowedExtensions: ['mp3', 'wav', 'flac', 'm4a'],
+      allowedExtensions: Catalogs.audioExtensions,
     );
     final path = files.firstOrNull?.path;
     if (path == null) return;
     final extension = path.split('.').last.toLowerCase();
-    if (!['mp3', 'wav', 'flac', 'm4a'].contains(extension)) return;
+    if (!Catalogs.audioExtensions.contains(extension)) return;
     final destination = file(track, extension);
     final partial = await File(path).copy('${destination.path}.part');
     await partial.rename(destination.path);
@@ -2994,7 +3029,7 @@ class _LibraryState extends State<Library> {
                 SizedBox(width: 30, child: Text('#', style: style)),
                 Expanded(child: Text('Track', style: style)),
                 const SizedBox(width: 44),
-                if (wide && mix && Platform.isLinux)
+                if (wide && mix && supportsDesktopAudioTools)
                   SizedBox(width: 56, child: Text('Tempo', style: style)),
                 if (wide)
                   SizedBox(width: 112, child: Text('Album', style: style)),
@@ -3472,6 +3507,8 @@ class _LibraryState extends State<Library> {
                     run(() => chooseAlternate(track));
                   case 'attach':
                     run(() => attachAudio(track));
+                  case 'audio-link':
+                    run(() => attachAudioLink(track));
                   case 'playlist':
                     addToPlaylist([track]);
                 }
@@ -3501,7 +3538,7 @@ class _LibraryState extends State<Library> {
                     ),
                   ),
                 ],
-                if (!available && Platform.isLinux)
+                if (!available && supportsDesktopAudioTools)
                   PopupMenuItem(
                     value: 'alternate',
                     child: menuAction(
@@ -3515,6 +3552,14 @@ class _LibraryState extends State<Library> {
                     child: menuAction(
                       Icons.attach_file_rounded,
                       'Attach local audio',
+                    ),
+                  ),
+                if (!available)
+                  PopupMenuItem(
+                    value: 'audio-link',
+                    child: menuAction(
+                      Icons.link_rounded,
+                      'Download from audio link',
                     ),
                   ),
                 if (availablePlaylists.isNotEmpty)
@@ -3543,7 +3588,7 @@ class _LibraryState extends State<Library> {
               child: Center(child: Text('$number', style: metadata)),
             ),
             Expanded(child: tile),
-            if (wide && mix && Platform.isLinux)
+            if (wide && mix && supportsDesktopAudioTools)
               SizedBox(
                 width: 56,
                 child: FutureBuilder<int?>(
@@ -4401,6 +4446,43 @@ class _LibraryState extends State<Library> {
 
 String playbackTime(Duration time) =>
     '${time.inMinutes}:${(time.inSeconds % 60).toString().padLeft(2, '0')}';
+
+class DirectAudioLinkDialog extends StatefulWidget {
+  const DirectAudioLinkDialog({super.key});
+
+  @override
+  State<DirectAudioLinkDialog> createState() => _DirectAudioLinkDialogState();
+}
+
+class _DirectAudioLinkDialogState extends State<DirectAudioLinkDialog> {
+  String link = '';
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Download from audio link'),
+    content: TextField(
+      autofocus: true,
+      keyboardType: TextInputType.url,
+      decoration: const InputDecoration(
+        labelText: 'Direct HTTPS audio link',
+        helperText: 'MP3, WAV, FLAC, or M4A',
+      ),
+      onChanged: (value) => setState(() => link = value.trim()),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: link.startsWith('https://')
+            ? () => Navigator.pop(context, link)
+            : null,
+        child: const Text('Download'),
+      ),
+    ],
+  );
+}
 
 typedef LyricsSettings = ({double scale, int offset, bool follow});
 

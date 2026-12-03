@@ -24,7 +24,9 @@ Future<double> measurePlaybackGain(File audio) async {
     final output = process.stderr.transform(utf8.decoder).join();
     final drained = process.stdout.drain<void>();
     final timeout = Timer(const Duration(seconds: 5), () {
-      process.kill(ProcessSignal.sigkill);
+      process.kill(
+        Platform.isWindows ? ProcessSignal.sigterm : ProcessSignal.sigkill,
+      );
     });
     try {
       final code = await process.exitCode;

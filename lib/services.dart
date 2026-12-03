@@ -803,10 +803,88 @@ class Catalogs {
     ];
   }
 
+  static const audioExtensions = ['mp3', 'wav', 'flac', 'm4a'];
+
+  /// Copy a direct audio response into local storage, promoting only a complete file.
+  static Future<void> saveAudio(
+    Uri url,
+    File Function(String) destination, {
+    void Function(int?)? onProgress,
+  }) async {
+    if (url.scheme != 'https' || url.host.isEmpty) {
+      throw Exception('Enter a direct HTTPS audio link.');
+    }
+    final client = http.Client();
+    final partial = File('${destination('mp3').path}.part');
+    try {
+      final timeout = const Duration(seconds: 25);
+      final response = await client
+          .send(http.Request('GET', url))
+          .timeout(timeout);
+      final type = (response.headers['content-type'] ?? '')
+          .split(';')
+          .first
+          .trim()
+          .toLowerCase();
+      if (response.statusCode != 200 ||
+          !(type.startsWith('audio/') ||
+              type == 'application/octet-stream' ||
+              type == 'binary/octet-stream')) {
+        throw Exception(
+          'The link did not return an audio file (HTTP ${response.statusCode}).',
+        );
+      }
+      var received = 0;
+      final total = response.contentLength;
+      final sample = <int>[];
+      await response.stream
+          .timeout(timeout)
+          .map((chunk) {
+            final remaining = 16 - sample.length;
+            if (remaining > 0) sample.addAll(chunk.take(remaining));
+            received += chunk.length;
+            onProgress?.call(
+              total == null || total == 0
+                  ? null
+                  : (received * 100 ~/ total).clamp(0, 100),
+            );
+            return chunk;
+          })
+          .pipe(partial.openWrite());
+      if (received == 0 || (total != null && received != total)) {
+        throw Exception('The audio download ended before it was complete.');
+      }
+      bool signature(String value, [int start = 0]) =>
+          sample.length >= start + value.length &&
+          String.fromCharCodes(sample.skip(start).take(value.length)) == value;
+      final extension = switch (type) {
+        'audio/wav' || 'audio/wave' || 'audio/x-wav' => 'wav',
+        'audio/flac' || 'audio/x-flac' => 'flac',
+        'audio/mp4' || 'audio/x-m4a' || 'audio/m4a' => 'm4a',
+        'audio/mpeg' || 'audio/mp3' || 'audio/x-mp3' => 'mp3',
+        _ when signature('RIFF') && signature('WAVE', 8) => 'wav',
+        _ when signature('fLaC') => 'flac',
+        _ when signature('ftyp', 4) => 'm4a',
+        _
+            when signature('ID3') ||
+                (sample.length >= 2 &&
+                    sample[0] == 255 &&
+                    (sample[1] & 0xe6) == 0xe2) =>
+          'mp3',
+        _ => throw Exception('Choose an MP3, WAV, FLAC, or M4A file.'),
+      };
+      await partial.rename(destination(extension).path);
+    } finally {
+      client.close();
+      if (await partial.exists()) await partial.delete();
+    }
+  }
+
   Future<String?> download(
     Track track,
     File Function(String) destination, {
     TransferQueue? transfers,
+    void Function(int?)? onProgress,
   }) async {
     final errors = <String>[];
     Future<List<Match>> lookup(Future<List<Match>> request) async {
@@ -825,43 +903,11 @@ class Catalogs {
     final matches = catalogs.expand((matches) => matches);
     Future<String?> transferMatches() async {
       for (final match in matches.where((match) => match.matches(track))) {
-        final client = http.Client();
-        final partial = File('${destination('mp3').path}.part');
         try {
-          final request = http.Request('GET', match.url);
-          final response = await client
-              .send(request)
-              .timeout(const Duration(seconds: 25));
-          final type = response.headers['content-type'] ?? '';
-          if (response.statusCode != 200 ||
-              !(type.startsWith('audio/') ||
-                  type.startsWith('application/octet-stream'))) {
-            throw Exception(
-              '${match.provider} did not provide an audio file (HTTP ${response.statusCode}).',
-            );
-          }
-          await response.stream
-              .timeout(const Duration(seconds: 25))
-              .pipe(partial.openWrite());
-          if (await partial.length() == 0) {
-            throw Exception('${match.provider} returned an empty file.');
-          }
-          final name = switch (type.split(';').first) {
-            'audio/wav' || 'audio/wave' || 'audio/x-wav' => 'wav',
-            'audio/flac' || 'audio/x-flac' => 'flac',
-            'audio/mp4' || 'audio/aac' => 'm4a',
-            'audio/mpeg' || 'audio/mp3' => 'mp3',
-            _ => throw Exception(
-              '${match.provider} returned an unsupported audio format.',
-            ),
-          };
-          await partial.rename(destination(name).path);
+          await saveAudio(match.url, destination, onProgress: onProgress);
           return match.provider;
         } catch (error) {
-          errors.add(error.toString());
-        } finally {
-          client.close();
-          if (await partial.exists()) await partial.delete();
+          errors.add('${match.provider}: $error');
         }
       }
       if (errors.isNotEmpty) throw Exception(errors.join('\n'));
@@ -882,7 +928,9 @@ typedef RecordingCandidate = ({
   int score,
 });
 
-/// Linux audio lookup using the locally installed media downloader.
+bool get supportsDesktopAudioTools => Platform.isLinux || Platform.isWindows;
+
+/// Desktop audio lookup using the locally installed media downloader.
 Future<String?> downloadDesktopAudio(
   Track track,
   File destination, {
@@ -890,7 +938,7 @@ Future<String?> downloadDesktopAudio(
   void Function(int?)? onProgress,
   Future<String?> Function(List<RecordingCandidate>)? chooseRecording,
 }) async {
-  if (!Platform.isLinux ||
+  if (!supportsDesktopAudioTools ||
       track.seconds <= 0 ||
       track.title.trim().isEmpty ||
       track.artist.trim().isEmpty)
@@ -931,7 +979,9 @@ Future<String?> downloadDesktopAudio(
         );
       return await output;
     } on TimeoutException {
-      process.kill(ProcessSignal.sigkill);
+      process.kill(
+        Platform.isWindows ? ProcessSignal.sigterm : ProcessSignal.sigkill,
+      );
       await process.exitCode;
       throw Exception('The online audio request timed out.');
     }

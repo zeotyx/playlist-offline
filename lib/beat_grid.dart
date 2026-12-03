@@ -42,7 +42,8 @@ BeatGrid? estimateBeatGrid(List<double> onset, {int framesPerSecond = 50}) {
 }
 
 Future<BeatGrid?> analyzeBeatWindow(File file, double start) async {
-  if (!Platform.isLinux || !file.existsSync()) return null;
+  if ((!Platform.isLinux && !Platform.isWindows) || !file.existsSync())
+    return null;
   try {
     final process = await Process.start('ffmpeg', [
       '-nostdin',

@@ -50,9 +50,12 @@ jobs:
           "$env:RUNNER_TEMP/flutter/bin" >> $env:GITHUB_PATH
       - name: Build and verify Windows ZIP
         if: matrix.platform == 'windows'
+        env:
+          SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
+          JAMENDO_CLIENT_ID: ${{ vars.JAMENDO_CLIENT_ID }}
         shell: pwsh
         run: |
-          flutter build windows --release
+          flutter build windows --release "--dart-define=SPOTIFY_CLIENT_ID=$env:SPOTIFY_CLIENT_ID" "--dart-define=JAMENDO_CLIENT_ID=$env:JAMENDO_CLIENT_ID"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $source = 'build/windows/x64/runner/Release'
@@ -87,8 +90,11 @@ jobs:
           Compress-Archive -Path $bundle -DestinationPath 'dist/Velocear-Windows-x64.zip'
       - name: Build Linux bundle
         if: matrix.platform == 'linux'
+        env:
+          SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
+          JAMENDO_CLIENT_ID: ${{ vars.JAMENDO_CLIENT_ID }}
         run: |
-          flutter build linux --release
+          flutter build linux --release --dart-define="SPOTIFY_CLIENT_ID=$SPOTIFY_CLIENT_ID" --dart-define="JAMENDO_CLIENT_ID=$JAMENDO_CLIENT_ID"
           mkdir -p dist "$RUNNER_TEMP/Velocear"
           cp -a build/linux/x64/release/bundle/. "$RUNNER_TEMP/Velocear/"
           cp packaging/Velocear "$RUNNER_TEMP/Velocear/Velocear"
@@ -137,4 +143,4 @@ jobs:
         run: |
           cd dist
           sha256sum Velocear-linux-x86_64.tar.gz Velocear-Windows-x64.zip Velocear.ipa Velocear.apk > SHA256SUMS.txt
-          gh release create "$RELEASE_TAG" --verify-tag --prerelease --title "Velocear ${RELEASE_TAG#velocear-}" --notes "First Windows x64 preview, a redesigned desktop workspace, and a playlist mix view with playback order and transition markers. Linux adds FFmpeg-powered tempo estimates, optional beat alignment, volume leveling, and online audio downloads. Android is a debug-signed APK preview. iPhone is an unsigned SideStore preview." Velocear-linux-x86_64.tar.gz Velocear-Windows-x64.zip Velocear.ipa Velocear.apk SHA256SUMS.txt
+          gh release create "$RELEASE_TAG" --verify-tag --prerelease --title "Velocear ${RELEASE_TAG#velocear-}" --notes "Download from supported catalogs or direct HTTPS audio links on all four platforms. Import MP3, WAV, FLAC, and M4A into the offline library. Linux and Windows also support optional local downloader and FFmpeg tools. Android is a debug-signed APK preview. iPhone is an unsigned SideStore preview." Velocear-linux-x86_64.tar.gz Velocear-Windows-x64.zip Velocear.ipa Velocear.apk SHA256SUMS.txt
