@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'services.dart';
@@ -272,4 +273,71 @@ class _PlaylistCoverActionState extends State<PlaylistCoverAction> {
       ),
     ),
   );
+}
+
+class WorkspaceDivider extends StatefulWidget {
+  const WorkspaceDivider({
+    super.key,
+    required this.label,
+    required this.onResize,
+    required this.onCommit,
+  });
+
+  final String label;
+  final ValueChanged<double> onResize;
+  final VoidCallback onCommit;
+
+  @override
+  State<WorkspaceDivider> createState() => _WorkspaceDividerState();
+}
+
+class _WorkspaceDividerState extends State<WorkspaceDivider> {
+  bool highlighted = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = Theme.of(context).colorScheme.primary;
+    return FocusableActionDetector(
+      mouseCursor: SystemMouseCursors.resizeColumn,
+      onShowHoverHighlight: (value) => setState(() => highlighted = value),
+      shortcuts: const {
+        SingleActivator(LogicalKeyboardKey.arrowLeft): _ResizePanelIntent(-16),
+        SingleActivator(LogicalKeyboardKey.arrowRight): _ResizePanelIntent(16),
+      },
+      actions: {
+        _ResizePanelIntent: CallbackAction<_ResizePanelIntent>(
+          onInvoke: (intent) {
+            widget.onResize(intent.delta);
+            widget.onCommit();
+            return null;
+          },
+        ),
+      },
+      child: Tooltip(
+        message: widget.label,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragUpdate: (event) => widget.onResize(event.delta.dx),
+          onHorizontalDragEnd: (_) => widget.onCommit(),
+          onHorizontalDragCancel: widget.onCommit,
+          child: SizedBox(
+            width: 8,
+            child: Center(
+              child: Container(
+                height: 32,
+                width: 2,
+                color: accent.withValues(alpha: highlighted ? .75 : .22),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ResizePanelIntent extends Intent {
+  const _ResizePanelIntent(this.delta);
+
+  final double delta;
 }

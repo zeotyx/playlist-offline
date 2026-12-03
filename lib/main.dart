@@ -87,6 +87,8 @@ typedef SavedPlaylist = ({
   String? url,
 });
 
+enum LibrarySort { recent, alphabetical, offline }
+
 class _LibraryState extends State<Library> {
   AudioPlayer player = AudioPlayer();
   AudioPlayer? fadePlayer;
@@ -100,6 +102,11 @@ class _LibraryState extends State<Library> {
   bool mixingQueue = false;
   double playbackVolume = 1;
   bool desktopDetails = true;
+  bool desktopLibraryOpen = true;
+  double desktopLibraryWidth = 256;
+  double desktopDetailsWidth = 308;
+  final libraryFilter = TextEditingController();
+  LibrarySort librarySort = LibrarySort.recent;
   double? desktopSeekFraction;
   final recentPlaylistIds = <String>[];
   final pinnedPlaylists = <String>{};
@@ -608,6 +615,18 @@ class _LibraryState extends State<Library> {
       offlineAutoplay = data['autoplay'] == true;
       beatMix = data['beatMix'] == true;
       mixingQueue = data['mixingQueue'] == true;
+      desktopLibraryOpen = data['desktopLibraryOpen'] != false;
+      desktopDetails = data['desktopDetailsOpen'] != false;
+      desktopLibraryWidth = (data['desktopLibraryWidth'] as num? ?? 256)
+          .toDouble()
+          .clamp(196, 440);
+      desktopDetailsWidth = (data['desktopDetailsWidth'] as num? ?? 308)
+          .toDouble()
+          .clamp(200, 520);
+      librarySort = LibrarySort.values.firstWhere(
+        (sort) => sort.name == data['librarySort'],
+        orElse: () => LibrarySort.recent,
+      );
       playbackVolume = (data['volume'] as num? ?? 1).toDouble().clamp(0, 1);
       volumeLeveling = data['volumeLeveling'] == true;
       shuffle = ShuffleStyle.values.firstWhere(
@@ -637,6 +656,11 @@ class _LibraryState extends State<Library> {
           'autoplay': offlineAutoplay,
           'beatMix': beatMix,
           'mixingQueue': mixingQueue,
+          'desktopLibraryOpen': desktopLibraryOpen,
+          'desktopDetailsOpen': desktopDetails,
+          'desktopLibraryWidth': desktopLibraryWidth,
+          'desktopDetailsWidth': desktopDetailsWidth,
+          'librarySort': librarySort.name,
           'volume': playbackVolume,
           'volumeLeveling': volumeLeveling,
           'shuffle': shuffle.name,
@@ -1050,6 +1074,7 @@ class _LibraryState extends State<Library> {
     jamendo.dispose();
     link.dispose();
     playlistSearchFocus.dispose();
+    libraryFilter.dispose();
     soundCloudToken.dispose();
     super.dispose();
   }
@@ -1751,44 +1776,7 @@ class _LibraryState extends State<Library> {
         child: Scaffold(
           body: SafeArea(
             child: desktop
-                ? Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      desktopLibrary(colors),
-                      Expanded(
-                        child: Column(
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
-                              child: glassHeader(context),
-                            ),
-                            Expanded(child: content),
-                          ],
-                        ),
-                      ),
-                      if (desktopDetails && playing != null)
-                        SizedBox(
-                          width: MediaQuery.sizeOf(context).width >= 1100
-                              ? 300
-                              : 224,
-                          child: DesktopTrackPanel(
-                            key: ValueKey(playing!.id),
-                            track: playing!,
-                            artwork: cover(
-                              playing!.artwork,
-                              MediaQuery.sizeOf(context).height < 600
-                                  ? 112
-                                  : 160,
-                            ),
-                            player: player,
-                            queue: List.of(playbackQueue),
-                            playTrack: (track) => playSafely(() => play(track)),
-                            close: () => setState(() => desktopDetails = false),
-                            openFullPlayer: showNowPlaying,
-                          ),
-                        ),
-                    ],
-                  )
+                ? desktopWorkspace(content, colors)
                 : Stack(
                     children: [
                       Positioned.fill(
@@ -2862,7 +2850,14 @@ class _LibraryState extends State<Library> {
               ? 'https://www.deezer.com/playlist/${id.split(':').last}'
               : ''),
     );
-    final count = tracks.where((track) => file(track).existsSync()).length;
+    final missing = [
+      for (final track in tracks)
+        if (!file(track).existsSync()) track,
+    ];
+    final count = tracks.length - missing.length;
+    final hasFailures = missing.any(
+      (track) => failedDownloads.contains(track.id),
+    );
     final bytes = tracks.fold<int>(0, (sum, track) {
       final audio = file(track);
       return sum + (audio.existsSync() ? audio.lengthSync() : 0);
@@ -2895,7 +2890,7 @@ class _LibraryState extends State<Library> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    '${tracks.length} tracks · $count offline · ${(bytes / 1048576).toStringAsFixed(1)} MB',
+                    '$count of ${tracks.length} ready offline · ${missing.length} missing',
                   ),
                 ],
               ),
@@ -2903,6 +2898,20 @@ class _LibraryState extends State<Library> {
           ],
         ),
         if (!preview) ...[
+          if (tracks.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 14),
+              child: LinearProgressIndicator(
+                value: count / tracks.length,
+                semanticsLabel:
+                    '$count of ${tracks.length} tracks ready offline',
+              ),
+            ),
+          const SizedBox(height: 8),
+          Text(
+            '${(bytes / 1048576).toStringAsFixed(1)} MB stored',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
           const SizedBox(height: 12),
           Wrap(
             spacing: 6,
@@ -2928,7 +2937,8 @@ class _LibraryState extends State<Library> {
                 child: const Text('Remove downloads'),
               ),
               FilterChip(
-                label: const Text('Missing tracks'),
+                label: Text('Missing (${missing.length})'),
+                avatar: const Icon(Icons.filter_list_rounded, size: 17),
                 selected: missingOnly,
                 onSelected: busy
                     ? null
@@ -2976,17 +2986,30 @@ class _LibraryState extends State<Library> {
               FilledButton.icon(
                 onPressed:
                     busy ||
-                        selection.isEmpty ||
-                        selection.every((track) => file(track).existsSync())
+                        (selectingTracks
+                            ? selection.every(
+                                (track) => file(track).existsSync(),
+                              )
+                            : missing.isEmpty)
                     ? null
                     : () => run(() async {
-                        final saved = await downloadTracks(selection);
+                        final target = selectingTracks ? selection : missing;
+                        final saved = await downloadTracks(target);
                         message =
-                            '$saved of ${selection.length} tracks available offline.';
+                            '$saved of ${target.length} tracks are now ready offline.';
                       }),
-                icon: const Icon(Icons.download_rounded, size: 20),
+                icon: Icon(
+                  hasFailures && !selectingTracks
+                      ? Icons.refresh_rounded
+                      : Icons.download_rounded,
+                  size: 20,
+                ),
                 label: Text(
-                  selectingTracks ? 'Download selected' : 'Download all',
+                  selectingTracks
+                      ? 'Download selected'
+                      : hasFailures
+                      ? 'Retry missing (${missing.length})'
+                      : 'Download missing (${missing.length})',
                 ),
               ),
               TextButton(
@@ -2999,24 +3022,6 @@ class _LibraryState extends State<Library> {
                 child: Text(selectingTracks ? 'Done' : 'Select tracks'),
               ),
             ],
-            if (!preview &&
-                tracks.any((track) => failedDownloads.contains(track.id)))
-              TextButton.icon(
-                onPressed: busy
-                    ? null
-                    : () => run(() async {
-                        final failed = tracks
-                            .where(
-                              (track) => failedDownloads.contains(track.id),
-                            )
-                            .toList();
-                        final count = await downloadTracks(failed);
-                        message =
-                            '$count of ${failed.length} retried tracks are now offline.';
-                      }),
-                icon: const Icon(Icons.refresh_rounded),
-                label: const Text('Retry failed tracks'),
-              ),
             if (!selectingTracks && url?.scheme == 'https')
               IconButton(
                 tooltip: 'Open playlist in browser',
@@ -3334,146 +3339,319 @@ class _LibraryState extends State<Library> {
   });
 
   List<MapEntry<String, SavedPlaylist>> get desktopPlaylists {
-    return [
-      ...availablePlaylists.entries.where(
-        (entry) => pinnedPlaylists.contains(entry.key),
+    final query = libraryFilter.text.trim().toLowerCase();
+    final entries = availablePlaylists.entries
+        .where((entry) => entry.value.name.toLowerCase().contains(query))
+        .toList();
+    final recent = {
+      for (final (rank, id) in recentPlaylistIds.indexed) id: rank,
+    };
+    final offline = librarySort == LibrarySort.offline
+        ? {
+            for (final entry in entries)
+              entry.key: entry.value.tracks
+                  .where((track) => file(track).existsSync())
+                  .length,
+          }
+        : <String, int>{};
+
+    entries.sort((a, b) {
+      final pin = (pinnedPlaylists.contains(b.key) ? 1 : 0).compareTo(
+        pinnedPlaylists.contains(a.key) ? 1 : 0,
+      );
+      if (pin != 0) return pin;
+      final order = switch (librarySort) {
+        LibrarySort.recent => (recent[a.key] ?? recent.length).compareTo(
+          recent[b.key] ?? recent.length,
+        ),
+        LibrarySort.alphabetical => 0,
+        LibrarySort.offline => offline[b.key]!.compareTo(offline[a.key]!),
+      };
+      return order != 0
+          ? order
+          : a.value.name.toLowerCase().compareTo(b.value.name.toLowerCase());
+    });
+    return entries;
+  }
+
+  void toggleDesktopDetails() {
+    setState(() => desktopDetails = !desktopDetails);
+    storePlayback();
+  }
+
+  void toggleDesktopLibrary() {
+    setState(() => desktopLibraryOpen = !desktopLibraryOpen);
+    storePlayback();
+  }
+
+  Widget desktopWorkspace(Widget content, ColorScheme colors) {
+    final size = MediaQuery.sizeOf(context);
+    final showDetails = desktopDetails && playing != null;
+    final sideBudget = size.width - 344;
+    final libraryMax = math.min(440.0, sideBudget - (showDetails ? 200 : 0));
+    final left = desktopLibraryOpen
+        ? desktopLibraryWidth.clamp(196.0, libraryMax).toDouble()
+        : 0.0;
+    final detailsMax = math.min(520.0, sideBudget - left);
+    final right = showDetails
+        ? desktopDetailsWidth.clamp(200.0, detailsMax).toDouble()
+        : 0.0;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 7),
+            child: Row(
+              children: [
+                IconButton(
+                  tooltip: desktopLibraryOpen
+                      ? 'Collapse library'
+                      : 'Expand library',
+                  icon: const Icon(Icons.view_sidebar_outlined),
+                  color: desktopLibraryOpen ? colors.primary : null,
+                  onPressed: toggleDesktopLibrary,
+                ),
+                IconButton(
+                  tooltip: 'Go to Home',
+                  icon: const Icon(Icons.home_rounded),
+                  onPressed: () => setState(() => section = 0),
+                ),
+                Expanded(
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 620),
+                      child: glassHeader(context),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Open settings',
+                  onPressed: showSettings,
+                  icon: const Icon(Icons.settings_outlined),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (desktopLibraryOpen) ...[
+                  SizedBox(
+                    width: left,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: desktopLibrary(colors),
+                    ),
+                  ),
+                  WorkspaceDivider(
+                    label: 'Resize library',
+                    onResize: (delta) => setState(
+                      () => desktopLibraryWidth = (left + delta).clamp(
+                        196.0,
+                        libraryMax,
+                      ),
+                    ),
+                    onCommit: storePlayback,
+                  ),
+                ],
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Material(
+                      color: Color.lerp(
+                        palette.background,
+                        palette.panel,
+                        .22,
+                      )!,
+                      child: content,
+                    ),
+                  ),
+                ),
+                if (showDetails) ...[
+                  WorkspaceDivider(
+                    label: 'Resize track panel',
+                    onResize: (delta) => setState(
+                      () => desktopDetailsWidth = (right - delta).clamp(
+                        200.0,
+                        detailsMax,
+                      ),
+                    ),
+                    onCommit: storePlayback,
+                  ),
+                  SizedBox(
+                    width: right,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: DesktopTrackPanel(
+                        key: ValueKey(playing!.id),
+                        track: playing!,
+                        artwork: cover(
+                          playing!.artwork,
+                          math.min(right - 28, size.height * .36),
+                        ),
+                        player: player,
+                        queue: List.of(playbackQueue),
+                        playTrack: (track) => playSafely(() => play(track)),
+                        close: toggleDesktopDetails,
+                        openFullPlayer: showNowPlaying,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
-      ...availablePlaylists.entries.where(
-        (entry) => !pinnedPlaylists.contains(entry.key),
-      ),
-    ];
+    );
   }
 
   Widget desktopLibrary(ColorScheme colors) {
     final entries = desktopPlaylists;
-    return SizedBox(
-      width: MediaQuery.sizeOf(context).width >= 1100 ? 242 : 204,
-      child: Material(
-        color: Color.lerp(palette.background, palette.panel, .65),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 8, 8, 2),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.graphic_eq_rounded,
-                    color: colors.primary,
-                    size: 20,
+    return Material(
+      color: Color.lerp(palette.background, palette.panel, .65),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListTile(
+            title: const Text('Library'),
+            leading: const Icon(Icons.library_music_outlined),
+            selected:
+                section == 1 && selectedPlaylist == null && libraryTab == 0,
+            onTap: () => openLibraryFilter(0),
+            trailing: IconButton(
+              tooltip: 'New playlist',
+              onPressed: busy ? null : () => editPlaylistName(),
+              icon: const Icon(Icons.add_rounded),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 8, 8),
+            child: Wrap(
+              spacing: 5,
+              runSpacing: 4,
+              children: [
+                for (final (label, filter) in [
+                  ('Offline', 1),
+                  ('Albums', 2),
+                  ('Liked', 3),
+                ])
+                  ChoiceChip(
+                    label: Text(label, style: const TextStyle(fontSize: 12)),
+                    labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+                    showCheckmark: false,
+                    selected:
+                        section == 1 &&
+                        selectedPlaylist == null &&
+                        libraryTab == filter,
+                    onSelected: (_) => openLibraryFilter(filter),
+                    visualDensity: VisualDensity.compact,
                   ),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text(
-                      'Velocear',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Settings',
-                    onPressed: showSettings,
-                    icon: const Icon(Icons.settings_outlined, size: 19),
-                  ),
-                ],
-              ),
+              ],
             ),
-            ListTile(
-              title: const Text('Home'),
-              leading: const Icon(Icons.home_rounded),
-              selected: section == 0,
-              onTap: () => setState(() => section = 0),
-            ),
-            ListTile(
-              title: const Text('Library'),
-              leading: const Icon(Icons.library_music_outlined),
-              selected:
-                  section == 1 && selectedPlaylist == null && libraryTab == 0,
-              onTap: () => openLibraryFilter(0),
-              trailing: IconButton(
-                tooltip: 'New playlist',
-                onPressed: busy ? null : () => editPlaylistName(),
-                icon: const Icon(Icons.add_rounded),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 8, 8),
-              child: Wrap(
-                spacing: 5,
-                runSpacing: 4,
-                children: [
-                  for (final (label, filter) in [
-                    ('Offline', 1),
-                    ('Albums', 2),
-                    ('Liked', 3),
-                  ])
-                    ChoiceChip(
-                      label: Text(label, style: const TextStyle(fontSize: 12)),
-                      labelPadding: const EdgeInsets.symmetric(horizontal: 2),
-                      showCheckmark: false,
-                      selected:
-                          section == 1 &&
-                          selectedPlaylist == null &&
-                          libraryTab == filter,
-                      onSelected: (_) => openLibraryFilter(filter),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: ListView.builder(
-                itemCount: entries.length,
-                itemBuilder: (context, index) {
-                  final entry = entries[index];
-                  final pinned = pinnedPlaylists.contains(entry.key);
-                  return ListTile(
-                    dense: true,
-                    horizontalTitleGap: 8,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-                    minLeadingWidth: 36,
-                    selected: section == 1 && selectedPlaylist == entry.key,
-                    leading: cover(playlistArt(entry.key, entry.value), 36),
-                    title: Text(
-                      entry.value.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: Text('${entry.value.tracks.length} tracks'),
-                    onTap: busy
-                        ? null
-                        : () => setState(() {
-                            section = 1;
-                            openPlaylist(entry.key);
-                          }),
-                    trailing: IconButton(
-                      tooltip: pinned ? 'Unpin playlist' : 'Pin playlist',
-                      constraints: const BoxConstraints.tightFor(
-                        width: 32,
-                        height: 36,
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 4, 8, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: libraryFilter,
+                    onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(
+                      hintText: 'Filter playlists',
+                      prefixIcon: Icon(Icons.search_rounded, size: 17),
+                      prefixIconConstraints: BoxConstraints(minWidth: 34),
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(
+                        vertical: 8,
+                        horizontal: 6,
                       ),
-                      padding: EdgeInsets.zero,
-                      icon: Icon(
-                        pinned
-                            ? Icons.push_pin_rounded
-                            : Icons.push_pin_outlined,
-                        size: 16,
-                      ),
-                      onPressed: () {
-                        setState(() {
-                          if (!pinnedPlaylists.add(entry.key))
-                            pinnedPlaylists.remove(entry.key);
-                        });
-                        unawaited(save());
-                      },
                     ),
-                  );
-                },
-              ),
+                  ),
+                ),
+                PopupMenuButton<LibrarySort>(
+                  tooltip: 'Sort playlists',
+                  icon: const Icon(Icons.sort_rounded, size: 20),
+                  initialValue: librarySort,
+                  onSelected: (value) {
+                    setState(() => librarySort = value);
+                    storePlayback();
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: LibrarySort.recent,
+                      child: Text('Recently played'),
+                    ),
+                    PopupMenuItem(
+                      value: LibrarySort.alphabetical,
+                      child: Text('Alphabetical'),
+                    ),
+                    PopupMenuItem(
+                      value: LibrarySort.offline,
+                      child: Text('Most offline tracks'),
+                    ),
+                  ],
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+          if (entries.isEmpty && libraryFilter.text.trim().isNotEmpty)
+            const Padding(
+              padding: EdgeInsets.all(14),
+              child: Text('No matching playlists'),
+            ),
+          Expanded(
+            child: ListView.builder(
+              itemCount: entries.length,
+              itemBuilder: (context, index) {
+                final entry = entries[index];
+                final pinned = pinnedPlaylists.contains(entry.key);
+                return ListTile(
+                  dense: true,
+                  horizontalTitleGap: 8,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                  minLeadingWidth: 36,
+                  selected: section == 1 && selectedPlaylist == entry.key,
+                  leading: cover(playlistArt(entry.key, entry.value), 36),
+                  title: Text(
+                    entry.value.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text('${entry.value.tracks.length} tracks'),
+                  onTap: busy
+                      ? null
+                      : () => setState(() {
+                          section = 1;
+                          openPlaylist(entry.key);
+                        }),
+                  trailing: IconButton(
+                    tooltip: pinned ? 'Unpin playlist' : 'Pin playlist',
+                    constraints: const BoxConstraints.tightFor(
+                      width: 32,
+                      height: 36,
+                    ),
+                    padding: EdgeInsets.zero,
+                    icon: Icon(
+                      pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+                      size: 16,
+                    ),
+                    onPressed: () {
+                      setState(() {
+                        if (!pinnedPlaylists.add(entry.key))
+                          pinnedPlaylists.remove(entry.key);
+                      });
+                      unawaited(save());
+                    },
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -3496,7 +3674,12 @@ class _LibraryState extends State<Library> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Listen', style: theme.textTheme.headlineMedium),
+        Text(
+          'Listen',
+          style: theme.textTheme.headlineMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+        ),
         if (offline.isEmpty && availablePlaylists.isEmpty)
           TextButton.icon(
             onPressed: focusPlaylistImport,
@@ -3512,18 +3695,36 @@ class _LibraryState extends State<Library> {
             runSpacing: 8,
             children: [
               for (final entry in recent.take(6))
-                ActionChip(
-                  avatar: cover(playlistArt(entry.key, entry.value), 22),
-                  label: Text(
-                    entry.value.name,
-                    overflow: TextOverflow.ellipsis,
+                SizedBox(
+                  width: 192,
+                  child: Material(
+                    color: theme.colorScheme.surfaceContainerHigh,
+                    borderRadius: BorderRadius.circular(9),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(9),
+                      onTap: busy
+                          ? null
+                          : () => setState(() {
+                              section = 1;
+                              openPlaylist(entry.key);
+                            }),
+                      child: Row(
+                        children: [
+                          cover(playlistArt(entry.key, entry.value), 44),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              entry.value.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelLarge,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                      ),
+                    ),
                   ),
-                  onPressed: busy
-                      ? null
-                      : () => setState(() {
-                          section = 1;
-                          openPlaylist(entry.key);
-                        }),
                 ),
             ],
           ),
@@ -3778,11 +3979,7 @@ class _LibraryState extends State<Library> {
                           : 'Show track panel',
                       icon: const Icon(Icons.view_sidebar_outlined),
                       color: desktopDetails ? colors.primary : null,
-                      onPressed: playing == null
-                          ? null
-                          : () => setState(
-                              () => desktopDetails = !desktopDetails,
-                            ),
+                      onPressed: playing == null ? null : toggleDesktopDetails,
                     ),
                   ],
                 ),

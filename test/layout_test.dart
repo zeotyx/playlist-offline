@@ -61,25 +61,24 @@ void main() {
     final captureDir = Platform.environment['VELOCEAR_SCREENSHOTS'];
     const first = Track('demo-one', 'Night Drive', 'Sample album', 192, '');
     const next = Track('demo-two', 'Open Road', 'Sample album', 220, '');
-    if (captureDir != null) {
-      File('${folder.path}/library.json').writeAsStringSync(
-        jsonEncode({
-          'title': 'Offline library',
-          'saved': {},
-          'tracks': [],
-          'availablePlaylists': {
-            'demo': {
-              'name': 'Late night drive',
-              'tracks': [first.toJson(), next.toJson()],
-            },
-            'demo2': {
-              'name': 'Sunday records',
-              'tracks': [next.toJson()],
-            },
+    File('${folder.path}/library.json').writeAsStringSync(
+      jsonEncode({
+        'title': 'Offline library',
+        'saved': {},
+        'tracks': [],
+        'availablePlaylists': {
+          'demo': {
+            'name': 'Late night drive',
+            'tracks': [first.toJson(), next.toJson()],
           },
-        }),
-      );
-    }
+          'demo2': {
+            'name': 'Sunday records',
+            'tracks': [next.toJson()],
+          },
+        },
+      }),
+    );
+    File('${folder.path}/demo-one.mp3').createSync();
 
     Future<void> capture(GlobalKey boundary, String name) async {
       if (captureDir == null) return;
@@ -119,6 +118,60 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       await capture(boundary, 'home-${size.width.toInt()}');
+      if (size.width == 1280) {
+        final filter = find.widgetWithText(TextField, 'Filter playlists');
+        await tester.enterText(filter, 'sunday');
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: find.byType(ListTile),
+            matching: find.text('Late night drive'),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(ListTile),
+            matching: find.text('Sunday records'),
+          ),
+          findsOneWidget,
+        );
+        await tester.enterText(filter, '');
+        await tester.drag(
+          find.byTooltip('Resize library'),
+          const Offset(70, 0),
+        );
+        await tester.pumpAndSettle();
+        final snapshot = File('${folder.path}/playback.json');
+        final data = jsonDecode(snapshot.readAsStringSync()) as Map;
+        expect(data['desktopLibraryWidth'] as num, greaterThan(256));
+        await tester.tap(find.byTooltip('Sort playlists'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Most offline tracks'));
+        await tester.pumpAndSettle();
+        expect(
+          (jsonDecode(snapshot.readAsStringSync()) as Map)['librarySort'],
+          'offline',
+        );
+        await tester.tap(find.byTooltip('Collapse library'));
+        await tester.pumpAndSettle();
+        expect(filter, findsNothing);
+        await tester.tap(find.byTooltip('Expand library'));
+        await tester.pumpAndSettle();
+        expect(filter, findsOneWidget);
+        await tester.tap(
+          find.descendant(
+            of: find.byType(ListTile),
+            matching: find.text('Late night drive'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Download missing (1)'), findsOneWidget);
+        await tester.tap(find.text('Missing (1)'));
+        await tester.pumpAndSettle();
+        expect(find.text('Night Drive'), findsNothing);
+        expect(find.text('Open Road'), findsOneWidget);
+      }
       await tester.tap(find.text('Library'));
       await tester.pumpAndSettle();
       expect(find.text('Available playlists'), findsOneWidget);
