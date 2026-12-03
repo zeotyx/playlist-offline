@@ -35,9 +35,9 @@ Future<void> main() async {
 }
 
 enum AppPalette {
-  graphite('Graphite', Color(0xff191b1d), Color(0xff292d30), Color(0xffa9e3da)),
-  midnight('Midnight', Color(0xff121925), Color(0xff202d40), Color(0xffa2c7ff)),
-  orchid('Orchid', Color(0xff211925), Color(0xff382a40), Color(0xffe6b8f5));
+  graphite('Graphite', Color(0xff101011), Color(0xff1d1d20), Color(0xffc7ceff)),
+  midnight('Midnight', Color(0xff101217), Color(0xff1b2029), Color(0xffb7d0fb)),
+  orchid('Orchid', Color(0xff151218), Color(0xff221d28), Color(0xffe0c3f1));
 
   final String label;
   final Color background, panel, accent;
@@ -50,14 +50,14 @@ ThemeData appTheme([AppPalette palette = AppPalette.graphite]) {
   final outline = Color.lerp(palette.panel, Colors.white, .13)!;
   final colors = ColorScheme.dark(
     primary: palette.accent,
-    onPrimary: const Color(0xff142527),
+    onPrimary: const Color(0xff14141c),
     surface: palette.panel,
     surfaceContainerLow: quietSurface,
     surfaceContainer: palette.panel,
     surfaceContainerHigh: raisedSurface,
     onSurface: const Color(0xfff1f1f3),
-    onSurfaceVariant: const Color(0xffb5bbbf),
-    secondaryContainer: Color.lerp(palette.panel, palette.accent, .20)!,
+    onSurfaceVariant: const Color(0xffaaaab3),
+    secondaryContainer: Color.lerp(palette.panel, palette.accent, .12)!,
     onSecondaryContainer: const Color(0xfff1f1f3),
     outline: outline,
     outlineVariant: outline,
@@ -2000,15 +2000,8 @@ class _LibraryState extends State<Library> {
             padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(38),
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Color.lerp(palette.panel, Colors.white, .10)!,
-                  palette.panel,
-                ],
-              ),
-              border: Border.all(color: Colors.white24),
+              color: colors.surfaceContainerHigh,
+              border: Border.all(color: colors.outlineVariant),
               boxShadow: [
                 BoxShadow(
                   color: Colors.black.withValues(alpha: .24),
@@ -2032,8 +2025,7 @@ class _LibraryState extends State<Library> {
                     child: Container(
                       height: 54,
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: .12),
-                        border: Border.all(color: Colors.white12),
+                        color: colors.secondaryContainer,
                         borderRadius: BorderRadius.circular(32),
                       ),
                     ),
@@ -2474,14 +2466,16 @@ class _LibraryState extends State<Library> {
             DecoratedBox(
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(28),
-                border: Border.all(color: Colors.white24),
+                border: Border.all(
+                  color: Theme.of(context).colorScheme.outlineVariant,
+                ),
                 gradient: LinearGradient(
                   begin: phone ? Alignment.bottomLeft : Alignment.centerLeft,
                   end: phone ? Alignment.topRight : Alignment.centerRight,
                   colors: [
                     palette.background.withValues(alpha: .98),
                     palette.panel.withValues(alpha: .76),
-                    palette.accent.withValues(alpha: .12),
+                    Colors.transparent,
                   ],
                   stops: const [0, .48, 1],
                 ),
@@ -2518,7 +2512,9 @@ class _LibraryState extends State<Library> {
                       FilledButton.icon(
                         style: FilledButton.styleFrom(
                           backgroundColor: palette.accent,
-                          foregroundColor: const Color(0xff142527),
+                          foregroundColor: Theme.of(context)
+                              .colorScheme
+                              .onPrimary,
                         ),
                         onPressed: busy
                             ? null
@@ -2846,7 +2842,7 @@ class _LibraryState extends State<Library> {
 
   Widget cover(String? artwork, double size) {
     final fallback = ColoredBox(
-      color: const Color(0xff2c353c),
+      color: Theme.of(context).colorScheme.surfaceContainerHigh,
       child: Icon(Icons.music_note_rounded, size: size * .42),
     );
     final imagePixels = (size * MediaQuery.devicePixelRatioOf(context)).ceil();
@@ -3136,7 +3132,9 @@ class _LibraryState extends State<Library> {
     final picking = playlist != null && selectingTracks;
     return ListTile(
       dense: true,
-      tileColor: playing?.id == track.id ? const Color(0xff263538) : null,
+      tileColor: playing?.id == track.id
+          ? Theme.of(context).colorScheme.secondaryContainer
+          : null,
       leading: cover(
         track.artwork ??
             (playlist == null
@@ -4044,7 +4042,7 @@ class _LibraryState extends State<Library> {
             child: reveal(
               Material(
                 borderRadius: BorderRadius.circular(12),
-                color: const Color(0xff191919),
+                color: colors.surfaceContainerLow,
                 child: ListTile(
                   onTap: showNowPlaying,
                   leading: Hero(
