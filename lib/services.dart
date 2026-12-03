@@ -10,7 +10,7 @@ import 'package:http/http.dart' as http;
 class Track {
   final String id, title, artist, spotifyUrl;
   final int seconds;
-  final String? artwork;
+  final String? artwork, album;
 
   const Track(
     this.id,
@@ -19,6 +19,7 @@ class Track {
     this.seconds,
     this.spotifyUrl, {
     this.artwork,
+    this.album,
   });
 
   factory Track.fromJson(Map<String, dynamic> json) => Track(
@@ -28,6 +29,7 @@ class Track {
     json['seconds'],
     json['spotifyUrl'],
     artwork: json['artwork'] as String?,
+    album: json['album'] as String?,
   );
 
   Map<String, dynamic> toJson() => {
@@ -37,6 +39,7 @@ class Track {
     'seconds': seconds,
     'spotifyUrl': spotifyUrl,
     if (artwork != null) 'artwork': artwork,
+    if (album != null) 'album': album,
   };
 }
 
@@ -46,6 +49,7 @@ class Playlist {
   final PlaylistSource? catalogSource;
   final Uri? publicUrl;
   final int? trackCount;
+  final String? owner;
   const Playlist(
     this.id,
     this.name, {
@@ -54,6 +58,7 @@ class Playlist {
     this.catalogSource,
     this.publicUrl,
     this.trackCount,
+    this.owner,
   });
   PlaylistSource get source =>
       catalogSource ??
@@ -235,6 +240,7 @@ class Deezer {
             publicUrl: Uri.https('www.deezer.com', '/playlist/${item['id']}'),
             artwork: item['picture_medium'] as String?,
             trackCount: item['nb_tracks'] as int?,
+            owner: item['creator']?['name'] as String?,
           ),
     ];
   }
@@ -266,6 +272,7 @@ class Deezer {
             duration,
             'https://www.deezer.com/track/$trackId',
             artwork: item['album']?['cover_medium'] as String?,
+            album: item['album']?['title'] as String?,
           ),
         );
       }
@@ -867,12 +874,21 @@ class Catalogs {
   }
 }
 
+typedef RecordingCandidate = ({
+  String id,
+  String title,
+  String channel,
+  int seconds,
+  int score,
+});
+
 /// Linux audio lookup using the locally installed media downloader.
 Future<String?> downloadDesktopAudio(
   Track track,
   File destination, {
   TransferQueue? transfers,
   void Function(int?)? onProgress,
+  Future<String?> Function(List<RecordingCandidate>)? chooseRecording,
 }) async {
   if (!Platform.isLinux ||
       track.seconds <= 0 ||
@@ -947,7 +963,7 @@ Future<String?> downloadDesktopAudio(
   final entries = search['entries'];
   if (entries is! List) return null;
 
-  final ranked = <({String id, int score})>[];
+  final ranked = <RecordingCandidate>[];
   for (final item in entries.whereType<Map<String, dynamic>>()) {
     final id = item['id'];
     final name = item['title'];
@@ -956,7 +972,7 @@ Future<String?> downloadDesktopAudio(
         !RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(id) ||
         name is! String ||
         duration is! num ||
-        (duration - track.seconds).abs() > 8)
+        (chooseRecording == null && (duration - track.seconds).abs() > 8))
       continue;
     final videoTitle = normalize(name).replaceFirst(
       RegExp(
@@ -980,15 +996,24 @@ Future<String?> downloadDesktopAudio(
         (song) => videoTitle == '$name $song' || videoTitle == '$song $name',
       ),
     );
-    if (!credited && !(artistChannel && titleMatch)) continue;
+    if (chooseRecording == null && !credited && !(artistChannel && titleMatch))
+      continue;
     final error = (duration - track.seconds).abs().round();
     ranked.add((
       id: id,
+      title: name,
+      channel: (item['channel'] ?? item['uploader'] ?? '').toString(),
+      seconds: duration.round(),
       score: (artistChannel ? 20 : 10) + (videoTitle == title ? 4 : 0) - error,
     ));
   }
   ranked.sort((a, b) => b.score.compareTo(a.score));
-  final candidates = ranked.take(3);
+  if (ranked.isEmpty) return null;
+  final chosen = chooseRecording == null ? null : await chooseRecording(ranked);
+  if (chooseRecording != null && chosen == null) return null;
+  final candidates = chosen == null
+      ? ranked.take(3)
+      : ranked.where((item) => item.id == chosen).take(1);
   if (candidates.isEmpty) return null;
   Future<String?> transferMatches() async {
     final directory = await destination.parent.createTemp('.download-');

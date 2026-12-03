@@ -14,6 +14,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'services.dart';
 import 'playback_preferences.dart';
 import 'media_controls.dart';
+import 'portable_playlist.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -134,11 +135,19 @@ class _LibraryState extends State<Library> {
   StreamSubscription<void>? completion;
   bool busy = false;
   int section = 0;
+  int libraryTab = 0;
+  String? albumSelection;
+  final liked = <String>{};
+  final bookmarks = <String, int>{};
+  double lyricScale = 1;
+  int lyricOffset = 0;
+  bool followLyrics = true;
   final availablePlaylists = <String, SavedPlaylist>{};
   String? selectedPlaylist;
   SavedPlaylist? previewPlaylist;
   double? downloadProgress;
   bool selectingTracks = false;
+  bool missingOnly = false;
   final selectedTracks = <String>{};
   AppPalette palette = AppPalette.graphite;
 
@@ -187,6 +196,11 @@ class _LibraryState extends State<Library> {
         client.text = data['client'] as String? ?? '';
       if (jamendoClientId.isEmpty)
         jamendo.text = data['jamendo'] as String? ?? '';
+      liked.addAll((data['liked'] as List? ?? []).whereType<String>());
+      bookmarks.addAll(Map<String, int>.from(data['bookmarks'] as Map? ?? {}));
+      lyricScale = (data['lyricScale'] as num? ?? 1).toDouble().clamp(.8, 1.5);
+      lyricOffset = (data['lyricOffset'] as int? ?? 0).clamp(-3000, 3000);
+      followLyrics = data['followLyrics'] != false;
       saved.addAll(Map<String, String>.from(data['saved']));
       tracks.addAll(
         (data['tracks'] as List).map((item) => Track.fromJson(item)),
@@ -217,7 +231,15 @@ class _LibraryState extends State<Library> {
     restorePlayback();
   }
 
-  Future<void> save() async {
+  Future<void> pendingSave = Future<void>.value();
+
+  Future<void> save() {
+    final write = pendingSave.then((_) => writeLibrary());
+    pendingSave = write.catchError((Object _) {});
+    return write;
+  }
+
+  Future<void> writeLibrary() async {
     final temporary = File('${index.path}.tmp');
     await temporary.writeAsString(
       jsonEncode({
@@ -228,6 +250,11 @@ class _LibraryState extends State<Library> {
         'jamendo': jamendo.text.trim(),
         'tracks': tracks.map((track) => track.toJson()).toList(),
         'saved': saved,
+        'liked': liked.toList(),
+        'bookmarks': bookmarks,
+        'lyricScale': lyricScale,
+        'lyricOffset': lyricOffset,
+        'followLyrics': followLyrics,
         'availablePlaylists': {
           for (final entry in availablePlaylists.entries)
             entry.key: {
@@ -1157,12 +1184,32 @@ class _LibraryState extends State<Library> {
         .toList();
     final offline = offlineTracks.length;
     final active = previewPlaylist ?? availablePlaylists[selectedPlaylist];
+    final albumGroups = <String, List<Track>>{};
+    for (final track in offlineTracks) {
+      final label = '${track.artist} · ${track.album ?? 'Unknown release'}';
+      albumGroups.putIfAbsent(label, () => []).add(track);
+    }
     final visible = section == 3
         ? downloadBatch
         : section == 2
         ? <Track>[]
         : section == 1
-        ? active?.tracks ?? offlineTracks
+        ? (active == null
+                  ? null
+                  : missingOnly
+                  ? active.tracks
+                        .where((track) => !file(track).existsSync())
+                        .toList()
+                  : active.tracks) ??
+              switch (libraryTab) {
+                1 => offlineTracks,
+                2 => albumGroups[albumSelection] ?? <Track>[],
+                3 =>
+                  allTracks.values
+                      .where((track) => liked.contains(track.id))
+                      .toList(),
+                _ => <Track>[],
+              }
         : tracks;
     final desktop = MediaQuery.sizeOf(context).width >= 760;
     final padding = desktop ? 24.0 : 16.0;
@@ -1200,6 +1247,34 @@ class _LibraryState extends State<Library> {
                     ),
                   ),
                 reveal(libraryCard(offlineTracks)),
+                if (recentTrackIds.isNotEmpty) ...[
+                  const SizedBox(height: 18),
+                  Text(
+                    'Recently played',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  for (final id in recentTrackIds.take(4))
+                    if (allTracks[id] case final recent?)
+                      ListTile(
+                        leading: cover(recent.artwork, 42),
+                        title: Text(recent.title),
+                        subtitle: Text(recent.artist),
+                        trailing: bookmarks.containsKey(id)
+                            ? const Icon(Icons.bookmark, size: 18)
+                            : null,
+                        onTap: !file(recent).existsSync()
+                            ? null
+                            : () => playSafely(
+                                () => play(
+                                  recent,
+                                  start: bookmarks[id] == null
+                                      ? null
+                                      : Duration(milliseconds: bookmarks[id]!),
+                                ),
+                              ),
+                      ),
+                ],
+
                 if (availablePlaylists.isNotEmpty) ...[
                   const SizedBox(height: 24),
                   savedPlaylistShelf(),
@@ -1209,22 +1284,7 @@ class _LibraryState extends State<Library> {
               ] else if (section == 3) ...[
                 downloadsHeader(),
               ] else if (active == null) ...[
-                Text(
-                  'Available playlists',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                if (availablePlaylists.isEmpty)
-                  const Text('Save a playlist from Discover to see it here.'),
-                for (final entry in availablePlaylists.entries)
-                  ListTile(
-                    leading: cover(playlistArt(entry.key, entry.value), 48),
-                    title: Text(entry.value.name),
-                    subtitle: Text('${entry.value.tracks.length} tracks'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: busy
-                        ? null
-                        : () => run(() => showSavedPlaylist(entry.key)),
-                  ),
+                libraryNavigation(albumGroups),
               ] else
                 playlistHeader(
                   selectedPlaylist!,
@@ -1257,7 +1317,8 @@ class _LibraryState extends State<Library> {
                     style: TextStyle(color: colors.error),
                   ),
                 ),
-              if (section < 2) ...[
+              if (section == 0 ||
+                  (section == 1 && (active != null || libraryTab != 0))) ...[
                 const SizedBox(height: 28),
                 Row(
                   children: [
@@ -1433,6 +1494,14 @@ class _LibraryState extends State<Library> {
           bottomNavigationBar: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (activeTransfers != null && section != 3)
+                TextButton.icon(
+                  onPressed: () => setState(() => section = 3),
+                  icon: const Icon(Icons.downloading_rounded, size: 18),
+                  label: Text(
+                    'Downloads · ${((downloadProgress ?? 0) * 100).round()}% checked',
+                  ),
+                ),
               if (playing != null) playerBar(colors),
               navigationDock(colors),
             ],
@@ -1563,8 +1632,10 @@ class _LibraryState extends State<Library> {
         saved?.tracks.where((track) => file(track).existsSync()).length ?? 0;
     return [
       playlist.source.label,
+      if (playlist.owner?.isNotEmpty == true) playlist.owner!,
       if (total != null) '$total tracks',
-      if (saved != null) offline > 0 ? '$offline offline' : 'Saved',
+      if (saved != null) 'Saved',
+      if (offline > 0) '$offline offline',
     ].join(' · ');
   }
 
@@ -1671,12 +1742,375 @@ class _LibraryState extends State<Library> {
     );
   }
 
+  Future<void> reorderLibrary() async {
+    final keys = availablePlaylists.keys.toList();
+    final order = await editOrder(
+      'Reorder playlists',
+      keys,
+      (key) => availablePlaylists[key]!.name,
+    );
+    if (!mounted || order == null) return;
+    await run(() async {
+      final entries = {for (final key in order) key: availablePlaylists[key]!};
+      availablePlaylists
+        ..clear()
+        ..addAll(entries);
+      await save();
+    });
+  }
+
+  Future<List<T>?> editOrder<T>(
+    String title,
+    List<T> items,
+    String Function(T) label,
+  ) {
+    return showModalBottomSheet<List<T>>(
+      context: context,
+      isScrollControlled: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => SafeArea(
+          child: SizedBox(
+            height: MediaQuery.sizeOf(context).height * .65,
+            child: Column(
+              children: [
+                ListTile(
+                  title: Text(title),
+                  trailing: TextButton(
+                    onPressed: () => Navigator.pop(context, items),
+                    child: const Text('Save order'),
+                  ),
+                ),
+                Expanded(
+                  child: ReorderableListView.builder(
+                    itemCount: items.length,
+                    onReorderItem: (from, to) =>
+                        update(() => items.insert(to, items.removeAt(from))),
+                    itemBuilder: (context, index) => ListTile(
+                      key: ValueKey(items[index]),
+                      title: Text(label(items[index])),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> reorderPlaylist(String id, SavedPlaylist playlist) async {
+    final order = await editOrder(
+      'Reorder tracks',
+      List<Track>.of(playlist.tracks),
+      (track) => track.title,
+    );
+    if (!mounted || order == null) return;
+    await run(() async {
+      availablePlaylists[id] = (
+        name: playlist.name,
+        url: playlist.url,
+        artwork: playlist.artwork,
+        tracks: order,
+      );
+      await save();
+    });
+  }
+
+  Widget libraryNavigation(Map<String, List<Track>> albums) {
+    final entries = availablePlaylists.entries.toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final (index, label) in [
+              'Playlists',
+              'Offline',
+              'Albums',
+              'Liked',
+            ].indexed)
+              ChoiceChip(
+                label: Text(label),
+                selected: libraryTab == index,
+                onSelected: (_) => setState(() {
+                  libraryTab = index;
+                  albumSelection = null;
+                }),
+              ),
+          ],
+        ),
+        if (libraryTab == 0) ...[
+          const SizedBox(height: 12),
+          Text(
+            'Available playlists',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          Wrap(
+            spacing: 6,
+            children: [
+              TextButton.icon(
+                onPressed: busy ? null : () => editPlaylistName(),
+                icon: const Icon(Icons.add),
+                label: const Text('New playlist'),
+              ),
+              TextButton.icon(
+                onPressed: busy ? null : () => run(importPlaylistFile),
+                icon: const Icon(Icons.file_open_outlined),
+                label: const Text('Import playlist file'),
+              ),
+              if (entries.length > 1)
+                TextButton(
+                  onPressed: busy ? null : reorderLibrary,
+                  child: const Text('Reorder playlists'),
+                ),
+            ],
+          ),
+          if (entries.isEmpty)
+            const Text('Save a playlist from Search to see it here.'),
+          for (final entry in entries)
+            ListTile(
+              leading: cover(playlistArt(entry.key, entry.value), 48),
+              title: Text(entry.value.name),
+              subtitle: Text('${entry.value.tracks.length} tracks'),
+              onTap: busy
+                  ? null
+                  : () => run(() => showSavedPlaylist(entry.key)),
+              trailing: TextButton(
+                onPressed: busy
+                    ? null
+                    : () => setState(() {
+                        downloadBatch = List.of(entry.value.tracks);
+                        section = 3;
+                      }),
+                child: Text(
+                  '${entry.value.tracks.where((track) => file(track).existsSync()).length} of ${entry.value.tracks.length} offline',
+                ),
+              ),
+            ),
+        ],
+        if (libraryTab == 2 && albumSelection == null)
+          for (final entry in albums.entries)
+            ListTile(
+              leading: cover(entry.value.first.artwork, 48),
+              title: Text(entry.key),
+              subtitle: Text('${entry.value.length} offline'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => setState(() => albumSelection = entry.key),
+            ),
+        if (libraryTab == 2 && albumSelection != null)
+          TextButton.icon(
+            onPressed: () => setState(() => albumSelection = null),
+            icon: const Icon(Icons.arrow_back_rounded),
+            label: Text(albumSelection!),
+          ),
+      ],
+    );
+  }
+
+  Future<void> editPlaylistName([String? id]) async {
+    final existing = availablePlaylists[id];
+    var value = existing?.name ?? '';
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(existing == null ? 'New playlist' : 'Rename playlist'),
+        content: TextFormField(
+          initialValue: value,
+          autofocus: true,
+          maxLength: 100,
+          onChanged: (text) => value = text,
+          decoration: const InputDecoration(labelText: 'Playlist name'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, value.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || name == null || name.isEmpty) return;
+    await run(() async {
+      final key = id ?? 'personal-${DateTime.now().microsecondsSinceEpoch}';
+      availablePlaylists[key] = (
+        name: name,
+        tracks: existing?.tracks ?? <Track>[],
+        url: existing?.url,
+        artwork: existing?.artwork,
+      );
+      await save();
+      openPlaylist(key);
+    });
+  }
+
+  Future<void> importPlaylistFile() async {
+    final result = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['json'],
+    );
+    final path = result.firstOrNull?.path;
+    if (path == null) return;
+    final source = File(path);
+    if (await source.length() > 4 * 1024 * 1024)
+      throw Exception('Playlist file is too large.');
+    final playlist = decodePlaylist(await source.readAsString());
+    final id = 'imported-${DateTime.now().microsecondsSinceEpoch}';
+    availablePlaylists[id] = playlist;
+    await save();
+    if (mounted) openPlaylist(id);
+  }
+
+  Future<void> exportPlaylistFile(SavedPlaylist playlist) async {
+    final name = playlist.name.replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '-');
+    await FilePicker.saveFile(
+      fileName: '${name.isEmpty ? 'Velocear-playlist' : name}.json',
+      bytes: Uint8List.fromList(utf8.encode(encodePlaylist(playlist))),
+      mimeType: 'application/json',
+    );
+  }
+
+  Future<void> addToPlaylist(List<Track> additions) async {
+    final target = await showModalBottomSheet<String>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const ListTile(title: Text('Add tracks to playlist')),
+            for (final entry in availablePlaylists.entries)
+              ListTile(
+                title: Text(entry.value.name),
+                onTap: () => Navigator.pop(context, entry.key),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || target == null || !availablePlaylists.containsKey(target))
+      return;
+    await run(() async {
+      final playlist = availablePlaylists[target]!;
+      availablePlaylists[target] = (
+        name: playlist.name,
+        url: playlist.url,
+        artwork: playlist.artwork,
+        tracks: {
+          for (final item in [...playlist.tracks, ...additions]) item.id: item,
+        }.values.toList(),
+      );
+      await save();
+      message = 'Added to ${playlist.name}.';
+    });
+  }
+
+  Future<void> chooseAlternate(Track track) async {
+    final downloaded = await downloadDesktopAudio(
+      track,
+      file(track, 'mp3'),
+      chooseRecording: (options) async {
+        if (!mounted) return null;
+        return showModalBottomSheet<String>(
+          context: context,
+          isScrollControlled: true,
+          builder: (context) => SafeArea(
+            child: SizedBox(
+              height: MediaQuery.sizeOf(context).height * .6,
+              child: ListView(
+                children: [
+                  const ListTile(title: Text('Choose a recording')),
+                  for (final option in options)
+                    ListTile(
+                      title: Text(option.title),
+                      subtitle: Text(
+                        '${option.channel} · ${option.seconds ~/ 60}:${(option.seconds % 60).toString().padLeft(2, '0')}',
+                      ),
+                      onTap: () => Navigator.pop(context, option.id),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    if (downloaded == null) return;
+    saved[track.id] = downloaded;
+    failedDownloads.remove(track.id);
+    status.remove(track.id);
+    await save();
+  }
+
+  Future<void> attachAudio(Track track) async {
+    final files = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['mp3', 'wav', 'flac', 'm4a'],
+    );
+    final path = files.firstOrNull?.path;
+    if (path == null) return;
+    final extension = path.split('.').last.toLowerCase();
+    if (!['mp3', 'wav', 'flac', 'm4a'].contains(extension)) return;
+    final destination = file(track, extension);
+    final partial = await File(path).copy('${destination.path}.part');
+    await partial.rename(destination.path);
+    saved[track.id] = 'Local file';
+    await save();
+  }
+
+  Future<void> removeOfflineAudio(List<Track> selection) async {
+    final count = selection
+        .where(
+          (track) =>
+              file(track).existsSync() &&
+              track.id != playing?.id &&
+              saved[track.id] != 'Local file',
+        )
+        .length;
+    if (count == 0) return;
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Remove offline audio?'),
+        content: Text(
+          '$count downloads will be removed from this device. The tracks stay in your playlists, including any other playlist using those files.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Remove downloads'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || approved != true) return;
+    await run(() async {
+      for (final track in selection) {
+        if (track.id == playing?.id || saved[track.id] == 'Local file')
+          continue;
+        final target = file(track);
+        if (await target.exists()) await target.delete();
+        saved.remove(track.id);
+      }
+      await save();
+    });
+  }
+
   Widget libraryCard(List<Track> available) {
     final phone = MediaQuery.sizeOf(context).width < 560;
     return ClipRRect(
       borderRadius: BorderRadius.circular(28),
       child: SizedBox(
-        height: phone ? 250 : 242,
+        height: phone ? 210 : 242,
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -1933,22 +2367,33 @@ class _LibraryState extends State<Library> {
                 onTap: busy
                     ? null
                     : () => run(() => load(playlist, preview: true)),
-                trailing: IconButton(
-                  tooltip: 'Save playlist',
-                  onPressed:
-                      busy ||
-                          availablePlaylists.containsKey(
-                            '${playlist.source.name}:${playlist.id}',
-                          )
-                      ? null
-                      : () => run(() => load(playlist)),
-                  icon: Icon(
-                    availablePlaylists.containsKey(
-                          '${playlist.source.name}:${playlist.id}',
-                        )
-                        ? Icons.check_circle_outline
-                        : Icons.add_circle_outline_rounded,
-                  ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => run(() => load(playlist, preview: true)),
+                      child: const Text('Preview'),
+                    ),
+                    IconButton(
+                      tooltip: 'Save playlist',
+                      onPressed:
+                          busy ||
+                              availablePlaylists.containsKey(
+                                '${playlist.source.name}:${playlist.id}',
+                              )
+                          ? null
+                          : () => run(() => load(playlist)),
+                      icon: Icon(
+                        availablePlaylists.containsKey(
+                              '${playlist.source.name}:${playlist.id}',
+                            )
+                            ? Icons.check_circle_outline
+                            : Icons.add_circle_outline_rounded,
+                      ),
+                    ),
+                  ],
                 ),
               ),
           ],
@@ -1982,6 +2427,10 @@ class _LibraryState extends State<Library> {
               track.seconds,
               track.spotifyUrl,
               artwork: covers[track.id],
+              album: fresh
+                  .where((item) => item.id == track.id)
+                  .firstOrNull
+                  ?.album,
             ),
         ],
       );
@@ -1999,6 +2448,7 @@ class _LibraryState extends State<Library> {
     selectedPlaylist = id;
     previewPlaylist = null;
     selectingTracks = false;
+    missingOnly = false;
     selectedTracks.clear();
   }
 
@@ -2044,6 +2494,10 @@ class _LibraryState extends State<Library> {
               : ''),
     );
     final count = tracks.where((track) => file(track).existsSync()).length;
+    final bytes = tracks.fold<int>(0, (sum, track) {
+      final audio = file(track);
+      return sum + (audio.existsSync() ? audio.lengthSync() : 0);
+    });
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -2071,12 +2525,56 @@ class _LibraryState extends State<Library> {
                     style: Theme.of(context).textTheme.headlineSmall,
                   ),
                   const SizedBox(height: 6),
-                  Text('${tracks.length} tracks · $count offline'),
+                  Text(
+                    '${tracks.length} tracks · $count offline · ${(bytes / 1048576).toStringAsFixed(1)} MB',
+                  ),
                 ],
               ),
             ),
           ],
         ),
+        if (!preview) ...[
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              TextButton(
+                onPressed: busy ? null : () => editPlaylistName(id),
+                child: const Text('Rename'),
+              ),
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => run(() => exportPlaylistFile(playlist)),
+                child: const Text('Export'),
+              ),
+              if (tracks.length > 1)
+                TextButton(
+                  onPressed: busy ? null : () => reorderPlaylist(id, playlist),
+                  child: const Text('Reorder tracks'),
+                ),
+              TextButton(
+                onPressed: busy ? null : () => removeOfflineAudio(tracks),
+                child: const Text('Remove downloads'),
+              ),
+              FilterChip(
+                label: const Text('Missing tracks'),
+                selected: missingOnly,
+                onSelected: busy
+                    ? null
+                    : (value) => setState(() => missingOnly = value),
+              ),
+              if (selectingTracks &&
+                  selection.isNotEmpty &&
+                  availablePlaylists.length > 1)
+                TextButton(
+                  onPressed: busy ? null : () => addToPlaylist(selection),
+                  child: const Text('Add selected to playlist'),
+                ),
+            ],
+          ),
+        ],
         const SizedBox(height: 16),
         Wrap(
           spacing: 8,
@@ -2256,17 +2754,76 @@ class _LibraryState extends State<Library> {
               value: selectedTracks.contains(track.id),
               onChanged: busy ? null : (_) => toggle(),
             )
-          : available
-          ? IconButton(
-              tooltip: 'Play offline',
-              onPressed: busy
-                  ? null
-                  : () => run(() => play(track, queue: queue)),
-              icon: const Icon(Icons.play_arrow_rounded),
-            )
-          : null,
+          : PopupMenuButton<String>(
+              tooltip: 'Track actions',
+              enabled: !busy,
+              onSelected: (action) {
+                switch (action) {
+                  case 'like':
+                    run(() async {
+                      if (!liked.add(track.id)) liked.remove(track.id);
+                      await save();
+                    });
+                  case 'next':
+                  case 'queue':
+                    if (playing?.id == track.id) return;
+                    setState(() {
+                      playbackQueue.removeWhere((item) => item.id == track.id);
+                      final position = playbackQueue.indexWhere(
+                        (item) => item.id == playing?.id,
+                      );
+                      playbackQueue.insert(
+                        action == 'next' ? position + 1 : playbackQueue.length,
+                        track,
+                      );
+                    });
+                    storePlayback();
+                  case 'alternate':
+                    run(() => chooseAlternate(track));
+                  case 'attach':
+                    run(() => attachAudio(track));
+                  case 'playlist':
+                    addToPlaylist([track]);
+                }
+              },
+              itemBuilder: (context) => [
+                PopupMenuItem(
+                  value: 'like',
+                  child: Text(
+                    liked.contains(track.id)
+                        ? 'Remove from Liked Songs'
+                        : 'Like track',
+                  ),
+                ),
+                if (available && playing != null) ...[
+                  const PopupMenuItem(value: 'next', child: Text('Play next')),
+                  const PopupMenuItem(
+                    value: 'queue',
+                    child: Text('Add to queue'),
+                  ),
+                ],
+                if (!available && Platform.isLinux)
+                  const PopupMenuItem(
+                    value: 'alternate',
+                    child: Text('Choose a recording'),
+                  ),
+                if (!available)
+                  const PopupMenuItem(
+                    value: 'attach',
+                    child: Text('Attach local audio'),
+                  ),
+                if (availablePlaylists.isNotEmpty)
+                  const PopupMenuItem(
+                    value: 'playlist',
+                    child: Text('Add to playlist'),
+                  ),
+              ],
+            ),
     );
   }
+
+  int positionOffset(Track track) =>
+      playing?.id == track.id ? position.inMilliseconds : 0;
 
   Future<void> showNowPlaying() async {
     final track = playing;
@@ -2301,6 +2858,30 @@ class _LibraryState extends State<Library> {
                 next: () => playSafely(() => skipTrack(1)),
                 queue: List.of(playbackQueue),
                 playQueued: (item) => run(() => play(item)),
+                initialLyrics: (
+                  scale: lyricScale,
+                  offset: lyricOffset,
+                  follow: followLyrics,
+                ),
+                updateLyrics: (settings) {
+                  lyricScale = settings.scale;
+                  lyricOffset = settings.offset;
+                  followLyrics = settings.follow;
+                  unawaited(save());
+                },
+                initiallyLiked: liked.contains(current.id),
+                like: (value) {
+                  if (value) {
+                    liked.add(current.id);
+                  } else {
+                    liked.remove(current.id);
+                  }
+                  unawaited(save());
+                },
+                bookmark: () {
+                  bookmarks[current.id] = positionOffset(current);
+                  unawaited(save());
+                },
                 reorderQueue: (order) {
                   playbackQueue = List.of(order);
                   storePlayback();
@@ -2368,6 +2949,8 @@ class _LibraryState extends State<Library> {
   }
 }
 
+typedef LyricsSettings = ({double scale, int offset, bool follow});
+
 class NowPlaying extends StatefulWidget {
   final Track track;
   final AudioPlayer player;
@@ -2379,6 +2962,11 @@ class NowPlaying extends StatefulWidget {
   final List<Track> queue;
   final ValueChanged<Track> playQueued;
   final ValueChanged<List<Track>> reorderQueue;
+  final LyricsSettings initialLyrics;
+  final ValueChanged<LyricsSettings> updateLyrics;
+  final bool initiallyLiked;
+  final ValueChanged<bool> like;
+  final VoidCallback bookmark;
   const NowPlaying({
     super.key,
     required this.track,
@@ -2393,6 +2981,11 @@ class NowPlaying extends StatefulWidget {
     required this.queue,
     required this.playQueued,
     required this.reorderQueue,
+    required this.initialLyrics,
+    required this.updateLyrics,
+    required this.initiallyLiked,
+    required this.like,
+    required this.bookmark,
   });
 
   @override
@@ -2409,6 +3002,9 @@ class _NowPlayingState extends State<NowPlaying> {
   final activeLyricKey = GlobalKey();
   int? followedLine;
   double? seeking;
+  late LyricsSettings lyricSettings = widget.initialLyrics;
+  late bool isLiked = widget.initiallyLiked;
+  int playerTab = 0;
 
   String clock(Duration time) =>
       '${time.inMinutes}:${(time.inSeconds % 60).toString().padLeft(2, '0')}';
@@ -2447,7 +3043,10 @@ class _NowPlayingState extends State<NowPlaying> {
               ),
           ],
         ),
-        style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
+        style: TextStyle(
+          fontSize: 24 * lyricSettings.scale,
+          fontWeight: FontWeight.w700,
+        ),
       ),
     );
   }
@@ -2463,6 +3062,71 @@ class _NowPlayingState extends State<NowPlaying> {
           duration: 320.ms,
           curve: Curves.easeOutCubic,
         );
+  }
+
+  Future<void> adjustLyrics() async {
+    var copy = lyricSettings;
+    final value = await showModalBottomSheet<LyricsSettings>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('Lyric size · ${(copy.scale * 100).round()}%'),
+                Slider(
+                  value: copy.scale,
+                  min: .8,
+                  max: 1.5,
+                  divisions: 7,
+                  onChanged: (size) => update(
+                    () => copy = (
+                      scale: size,
+                      offset: copy.offset,
+                      follow: copy.follow,
+                    ),
+                  ),
+                ),
+                Text('Timing offset · ${copy.offset} ms'),
+                Slider(
+                  value: copy.offset.toDouble(),
+                  min: -3000,
+                  max: 3000,
+                  divisions: 24,
+                  onChanged: (offset) => update(
+                    () => copy = (
+                      scale: copy.scale,
+                      offset: offset.round(),
+                      follow: copy.follow,
+                    ),
+                  ),
+                ),
+                SwitchListTile(
+                  title: const Text('Follow full lyrics'),
+                  value: copy.follow,
+                  onChanged: (follow) => update(
+                    () => copy = (
+                      scale: copy.scale,
+                      offset: copy.offset,
+                      follow: follow,
+                    ),
+                  ),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, copy),
+                  child: const Text('Apply'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (!mounted || value == null) return;
+    setState(() => lyricSettings = value);
+    widget.updateLyrics(value);
   }
 
   Future<void> openFullLyrics() async {
@@ -2515,17 +3179,25 @@ class _NowPlayingState extends State<NowPlaying> {
         if (result.lines.isEmpty)
           return SelectableText(
             result.plain ?? '',
-            style: TextStyle(height: 1.65, fontSize: full ? 22 : 15),
+            style: TextStyle(
+              height: 1.65,
+              fontSize: (full ? 22 : 15) * lyricSettings.scale,
+            ),
           );
         return StreamBuilder<Duration>(
           stream: widget.player.onPositionChanged,
           initialData: widget.position,
           builder: (context, snapshot) {
-            final position = snapshot.data ?? widget.position;
+            final position =
+                (snapshot.data ?? widget.position) +
+                Duration(milliseconds: lyricSettings.offset);
             final lines = result.lines;
             final current = lines.lastIndexWhere((line) => line.at <= position);
             final reducedMotion = MediaQuery.disableAnimationsOf(context);
-            if (full && current >= 0 && current != followedLine) {
+            if (full &&
+                lyricSettings.follow &&
+                current >= 0 &&
+                current != followedLine) {
               followedLine = current;
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 final target = activeLyricKey.currentContext;
@@ -2555,7 +3227,14 @@ class _NowPlayingState extends State<NowPlaying> {
                     key: full && index == current
                         ? activeLyricKey
                         : ValueKey(index),
-                    onPressed: () => widget.seek(lines[index].at),
+                    onPressed: () {
+                      final target =
+                          lines[index].at -
+                          Duration(milliseconds: lyricSettings.offset);
+                      widget.seek(
+                        target < Duration.zero ? Duration.zero : target,
+                      );
+                    },
                     style: TextButton.styleFrom(
                       alignment: Alignment.centerLeft,
                       padding: EdgeInsets.symmetric(
@@ -2578,7 +3257,7 @@ class _NowPlayingState extends State<NowPlaying> {
                         : Text(
                             lines[index].text,
                             style: TextStyle(
-                              fontSize: full ? 21 : 17,
+                              fontSize: (full ? 21 : 17) * lyricSettings.scale,
                               fontWeight: FontWeight.w500,
                             ),
                           ),
@@ -2733,7 +3412,150 @@ class _NowPlayingState extends State<NowPlaying> {
     final player = widget.player;
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Now playing')),
+      appBar: AppBar(
+        title: const Text('Now playing'),
+        actions: [
+          IconButton(
+            tooltip: isLiked ? 'Remove from Liked Songs' : 'Like track',
+            icon: Icon(
+              isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+            ),
+            onPressed: () {
+              setState(() => isLiked = !isLiked);
+              widget.like(isLiked);
+            },
+          ),
+          IconButton(
+            tooltip: 'Bookmark this moment',
+            icon: const Icon(Icons.bookmark_add_outlined),
+            onPressed: () {
+              widget.bookmark();
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Moment bookmarked')),
+              );
+            },
+          ),
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Center(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 620),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  StreamBuilder<Duration>(
+                    stream: player.onDurationChanged,
+                    initialData: widget.duration,
+                    builder: (context, length) {
+                      final duration = length.data ?? Duration.zero;
+                      final max = duration.inMilliseconds.toDouble();
+                      return StreamBuilder<Duration>(
+                        stream: player.onPositionChanged,
+                        initialData: widget.position,
+                        builder: (context, snapshot) {
+                          final position =
+                              (seeking ??
+                                      snapshot.data!.inMilliseconds.toDouble())
+                                  .clamp(0.0, max);
+                          return Column(
+                            children: [
+                              Slider(
+                                value: max > 0 ? position : 0,
+                                max: max > 0 ? max : 1,
+                                onChanged: max <= 0
+                                    ? null
+                                    : (value) =>
+                                          setState(() => seeking = value),
+                                onChangeEnd: max <= 0
+                                    ? null
+                                    : (value) async {
+                                        try {
+                                          await widget.seek(
+                                            Duration(
+                                              milliseconds: value.round(),
+                                            ),
+                                          );
+                                        } finally {
+                                          if (mounted)
+                                            setState(() => seeking = null);
+                                        }
+                                      },
+                              ),
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    clock(
+                                      Duration(milliseconds: position.round()),
+                                    ),
+                                  ),
+                                  Text(clock(duration)),
+                                ],
+                              ),
+                            ],
+                          );
+                        },
+                      );
+                    },
+                  ),
+                  Center(
+                    child: StreamBuilder<PlayerState>(
+                      stream: player.onPlayerStateChanged,
+                      initialData: player.state,
+                      builder: (context, snapshot) {
+                        final active = snapshot.data == PlayerState.playing;
+                        return Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: "Previous track",
+                              onPressed:
+                                  orderedQueue.indexWhere(
+                                        (item) => item.id == track.id,
+                                      ) >
+                                      0
+                                  ? widget.previous
+                                  : null,
+                              icon: const Icon(Icons.skip_previous_rounded),
+                            ),
+                            IconButton.filled(
+                              tooltip: active ? 'Pause' : 'Play',
+                              iconSize: 32,
+                              onPressed: widget.replay,
+                              icon: Icon(
+                                active
+                                    ? Icons.pause_rounded
+                                    : Icons.play_arrow_rounded,
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Next track',
+                              onPressed:
+                                  orderedQueue.indexWhere(
+                                        (item) => item.id == track.id,
+                                      ) <
+                                      orderedQueue.length - 1
+                                  ? widget.next
+                                  : null,
+                              icon: const Icon(Icons.skip_next_rounded),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -2762,117 +3584,36 @@ class _NowPlayingState extends State<NowPlaying> {
                 const SizedBox(height: 4),
                 Text(track.artist, style: theme.textTheme.titleMedium),
                 const SizedBox(height: 18),
-                StreamBuilder<Duration>(
-                  stream: player.onDurationChanged,
-                  initialData: widget.duration,
-                  builder: (context, length) {
-                    final duration = length.data ?? Duration.zero;
-                    final max = duration.inMilliseconds.toDouble();
-                    return StreamBuilder<Duration>(
-                      stream: player.onPositionChanged,
-                      initialData: widget.position,
-                      builder: (context, snapshot) {
-                        final position =
-                            (seeking ??
-                                    snapshot.data!.inMilliseconds.toDouble())
-                                .clamp(0.0, max);
-                        return Column(
-                          children: [
-                            Slider(
-                              value: max > 0 ? position : 0,
-                              max: max > 0 ? max : 1,
-                              onChanged: max <= 0
-                                  ? null
-                                  : (value) => setState(() => seeking = value),
-                              onChangeEnd: max <= 0
-                                  ? null
-                                  : (value) async {
-                                      try {
-                                        await widget.seek(
-                                          Duration(milliseconds: value.round()),
-                                        );
-                                      } finally {
-                                        if (mounted)
-                                          setState(() => seeking = null);
-                                      }
-                                    },
-                            ),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  clock(
-                                    Duration(milliseconds: position.round()),
-                                  ),
-                                ),
-                                Text(clock(duration)),
-                              ],
-                            ),
-                          ],
-                        );
-                      },
-                    );
-                  },
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    for (final (index, label) in [
+                      'Lyrics',
+                      'Queue',
+                      'Credits',
+                    ].indexed)
+                      ChoiceChip(
+                        label: Text(label),
+                        selected: playerTab == index,
+                        onSelected: (_) => setState(() => playerTab = index),
+                      ),
+                  ],
                 ),
-                Center(
-                  child: StreamBuilder<PlayerState>(
-                    stream: player.onPlayerStateChanged,
-                    initialData: player.state,
-                    builder: (context, snapshot) {
-                      final active = snapshot.data == PlayerState.playing;
-                      return Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: "Previous track",
-                            onPressed:
-                                orderedQueue.indexWhere(
-                                      (item) => item.id == track.id,
-                                    ) >
-                                    0
-                                ? widget.previous
-                                : null,
-                            icon: const Icon(Icons.skip_previous_rounded),
-                          ),
-                          IconButton.filled(
-                            tooltip: active ? 'Pause' : 'Play',
-                            iconSize: 32,
-                            onPressed: widget.replay,
-                            icon: Icon(
-                              active
-                                  ? Icons.pause_rounded
-                                  : Icons.play_arrow_rounded,
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: 'Next track',
-                            onPressed:
-                                orderedQueue.indexWhere(
-                                      (item) => item.id == track.id,
-                                    ) <
-                                    orderedQueue.length - 1
-                                ? widget.next
-                                : null,
-                            icon: const Icon(Icons.skip_next_rounded),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-                if (orderedQueue.length > 1)
+                if (playerTab == 1)
                   ExpansionTile(
                     title: Text('Play queue · ${orderedQueue.length} tracks'),
+                    initiallyExpanded: true,
                     children: [
                       ReorderableListView.builder(
                         shrinkWrap: true,
                         physics: const NeverScrollableScrollPhysics(),
                         buildDefaultDragHandles: false,
                         itemCount: orderedQueue.length,
-                        onReorder: (from, to) {
+                        onReorderItem: (from, to) {
                           setState(() {
                             final item = orderedQueue.removeAt(from);
-                            orderedQueue.insert(to > from ? to - 1 : to, item);
+                            orderedQueue.insert(to, item);
                           });
                           widget.reorderQueue(orderedQueue);
                         },
@@ -2899,23 +3640,24 @@ class _NowPlayingState extends State<NowPlaying> {
                       ),
                     ],
                   ),
-                const SizedBox(height: 22),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text('Lyrics', style: theme.textTheme.titleLarge),
-                    ),
-                    TextButton.icon(
-                      onPressed: openFullLyrics,
-                      icon: const Icon(Icons.open_in_full_rounded, size: 17),
-                      label: const Text('Full lyrics'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                lyricsPanel(),
-                const SizedBox(height: 24),
-                entrance(creditPanel(), delay: 120),
+                if (playerTab == 0) ...[
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      TextButton.icon(
+                        onPressed: openFullLyrics,
+                        icon: const Icon(Icons.open_in_full_rounded, size: 17),
+                        label: const Text('Full lyrics'),
+                      ),
+                      TextButton(
+                        onPressed: adjustLyrics,
+                        child: const Text('Lyric settings'),
+                      ),
+                    ],
+                  ),
+                  lyricsPanel(),
+                ],
+                if (playerTab == 2) entrance(creditPanel(), delay: 120),
               ],
             ),
           ),

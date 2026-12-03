@@ -1,13 +1,16 @@
 import 'dart:io';
+import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
+import 'package:audioplayers/audioplayers.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_offline/main.dart';
+import 'package:playlist_offline/services.dart';
 
 void main() {
   testWidgets('phone and desktop navigation fit without overflow', (
@@ -55,6 +58,42 @@ void main() {
         );
       await icons.load();
     });
+    final captureDir = Platform.environment['VELOCEAR_SCREENSHOTS'];
+    const first = Track('demo-one', 'Night Drive', 'Sample album', 192, '');
+    const next = Track('demo-two', 'Open Road', 'Sample album', 220, '');
+    if (captureDir != null) {
+      File('${folder.path}/library.json').writeAsStringSync(
+        jsonEncode({
+          'title': 'Offline library',
+          'saved': {},
+          'tracks': [],
+          'availablePlaylists': {
+            'demo': {
+              'name': 'Late night drive',
+              'tracks': [first.toJson(), next.toJson()],
+            },
+            'demo2': {
+              'name': 'Sunday records',
+              'tracks': [next.toJson()],
+            },
+          },
+        }),
+      );
+    }
+
+    Future<void> capture(GlobalKey boundary, String name) async {
+      if (captureDir == null) return;
+      final render =
+          boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      await tester.runAsync(() async {
+        final image = await render.toImage();
+        final png = (await image.toByteData(format: ui.ImageByteFormat.png))!;
+        await File('$captureDir/$name.png')
+            .writeAsBytes(png.buffer.asUint8List());
+        image.dispose();
+      });
+    }
+
     for (final size in [const Size(1280, 900), const Size(390, 844)]) {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
@@ -79,25 +118,68 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      final captureDir = Platform.environment['VELOCEAR_SCREENSHOTS'];
-      if (captureDir != null) {
-        final render =
-            boundary.currentContext!.findRenderObject()!
-                as RenderRepaintBoundary;
-        await tester.runAsync(() async {
-          final image = await render.toImage();
-          final png = (await image.toByteData(format: ui.ImageByteFormat.png))!;
-          await File('$captureDir/home-${size.width.toInt()}.png')
-              .writeAsBytes(png.buffer.asUint8List());
-          image.dispose();
-        });
-      }
+      await capture(boundary, 'home-${size.width.toInt()}');
       await tester.tap(find.text('Library'));
+      await tester.pumpAndSettle();
+      expect(find.text('Available playlists'), findsOneWidget);
+      if (size.width == 390) await capture(boundary, 'library-390');
+      await tester.tap(find.text('Offline'));
       await tester.pumpAndSettle();
       expect(find.text('Saved tracks'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
       await tester.pumpAndSettle();
+    }
+    if (captureDir != null) {
+      final player = AudioPlayer();
+      final boundary = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: boundary,
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: appTheme(),
+            home: NowPlaying(
+              track: first,
+              player: player,
+              position: const Duration(seconds: 48),
+              duration: const Duration(seconds: 192),
+              artwork: ClipRRect(
+                borderRadius: BorderRadius.circular(15),
+                child: Image.asset(
+                  'assets/record-deck.jpg',
+                  width: 220,
+                  height: 220,
+                  fit: BoxFit.cover,
+                ),
+              ),
+              replay: () async {},
+              seek: (_) async {},
+              queue: const [first, next],
+              playQueued: (_) {},
+              reorderQueue: (_) {},
+              initialLyrics: (scale: 1, offset: 0, follow: true),
+              updateLyrics: (_) {},
+              initiallyLiked: false,
+              like: (_) {},
+              bookmark: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.runAsync(
+        () => precacheImage(
+          const AssetImage('assets/record-deck.jpg'),
+          boundary.currentContext!,
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.text('Queue'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open Road'), findsOneWidget);
+      await capture(boundary, 'now-playing-390');
+      await tester.pumpWidget(const SizedBox());
+      await tester.runAsync(player.dispose);
     }
     tester.view.resetPhysicalSize();
     tester.view.resetDevicePixelRatio();

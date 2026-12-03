@@ -68,3 +68,30 @@ button:focus-visible{outline:2px solid #e1c2ff;outline-offset:3px}
 @media(max-width:680px){.cookie-notice{flex-direction:column;align-items:flex-start;gap:12px}.cookie-actions button{padding:9px 12px}}
 @media(min-width:850px){.platforms{grid-template-columns:repeat(3,minmax(0,1fr))}}
 #android-state{font-size:.875rem}
+
+.hero-actions{display:flex;justify-content:center;align-items:center;gap:12px 22px;flex-wrap:wrap}
+.hero-actions>a:not(.button){color:var(--dim);font-size:.875rem;text-underline-offset:.25em}
+.platforms article{display:flex;flex-direction:column;align-items:flex-start}
+.platforms article .button{margin-top:auto}
+.platforms article[data-current-device]{border-color:#b78bdc}
+.install-link{margin-top:12px;color:var(--dim);font-size:.875rem;text-underline-offset:.25em}
+.install{display:block;max-width:740px;padding-block:12px 52px}
+.install details{scroll-margin-block-start:18px}
+.install details:target summary{color:var(--mint)}
+.tour{padding-block:48px 56px;border-top:1px solid var(--line)}
+.tour-heading>p,.tour-copy>p{color:var(--dim);line-height:1.55}
+.tour-step{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:clamp(20px,7vw,85px);border-bottom:1px solid var(--line);padding-block:clamp(24px,6vw,64px)}
+.tour-step:nth-of-type(even) .tour-screen{grid-column:1;grid-row:1}
+.tour-step:nth-of-type(even) .tour-copy{grid-column:2;grid-row:1}
+.tour-copy h3{font-size:clamp(1.7rem,5vw,3rem);letter-spacing:-.05em}
+.tour-copy p{max-width:31ch;margin:.65rem 0 0}
+.tour-screen{justify-self:center;width:min(100%,240px);min-width:0}
+.tour-screen img{border-radius:18px;border:1px solid var(--line);background:var(--panel);box-shadow:0 12px 35px #0e071970}
+.tour-screen figcaption{color:var(--dim);font-size:.78rem;margin-top:8px;text-align:center}
+.has-scroll-motion .tour-screen{transform:translate3d(0,var(--scene-lift),calc(var(--scene-depth) * 1.15)) rotateY(var(--scene-side))}
+@media(max-width:700px){
+  .mast{flex-wrap:wrap}
+  .mast nav a:nth-child(2){display:inline-block}
+  .tour-step,.tour-step:nth-of-type(even){grid-template-columns:minmax(0,1fr)}
+  .tour-step:nth-of-type(even) .tour-screen,.tour-step:nth-of-type(even) .tour-copy{grid-area:auto}
+}
