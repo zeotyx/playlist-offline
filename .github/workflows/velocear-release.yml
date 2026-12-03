@@ -19,6 +19,9 @@ jobs:
           - runner: ubuntu-24.04
             platform: android
             asset: Velocear.apk
+          - runner: windows-2022
+            platform: windows
+            asset: Velocear-Windows-x64.zip
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -34,9 +37,54 @@ jobs:
           distribution: temurin
           java-version: '21'
       - name: Set up Flutter
+        if: matrix.platform != 'windows'
         run: |
           git clone --depth 1 --branch 3.50.0 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Set up Flutter on Windows
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch 3.50.0 https://github.com/flutter/flutter.git "$env:RUNNER_TEMP/flutter"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$env:RUNNER_TEMP/flutter/bin" >> $env:GITHUB_PATH
+      - name: Build and verify Windows ZIP
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          flutter build windows --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $source = 'build/windows/x64/runner/Release'
+          $bundle = Join-Path $env:RUNNER_TEMP 'Velocear'
+          New-Item -ItemType Directory -Path $bundle, 'dist' | Out-Null
+          Copy-Item "$source/*" $bundle -Recurse
+
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $runtime = Get-ChildItem "$visualStudio/VC/Redist/MSVC" -Directory |
+            Where-Object Name -Match '^\d+\.\d+\.\d+$' |
+            Sort-Object { [version]$_.Name } -Descending |
+            ForEach-Object { Get-ChildItem "$($_.FullName)/x64/Microsoft.VC*.CRT" -Directory -ErrorAction SilentlyContinue } |
+            Select-Object -First 1
+          if (-not $runtime) { throw 'Visual C++ runtime DLLs are unavailable.' }
+          Copy-Item "$($runtime.FullName)/*.dll" $bundle
+
+          foreach ($item in @('velocear.exe', 'flutter_windows.dll', 'data/app.so', 'data/flutter_assets', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')) {
+            if (-not (Test-Path (Join-Path $bundle $item))) { throw "Missing $item" }
+          }
+
+          $app = Start-Process -FilePath (Join-Path $bundle 'velocear.exe') -WorkingDirectory $bundle -PassThru
+          try {
+            Start-Sleep -Seconds 8
+            $app.Refresh()
+            if ($app.HasExited) { throw "Velocear exited on startup with code $($app.ExitCode)." }
+            Write-Host "Velocear started. Main window handle: $($app.MainWindowHandle)."
+          } finally {
+            if (-not $app.HasExited) { Stop-Process -Id $app.Id }
+          }
+
+          Compress-Archive -Path $bundle -DestinationPath 'dist/Velocear-Windows-x64.zip'
       - name: Build Linux bundle
         if: matrix.platform == 'linux'
         run: |
@@ -81,12 +129,12 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Publish all three packages together
+      - name: Publish all platform packages
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           cd dist
-          sha256sum Velocear-linux-x86_64.tar.gz Velocear.ipa Velocear.apk > SHA256SUMS.txt
-          gh release create "$RELEASE_TAG" --verify-tag --prerelease --title "Velocear ${RELEASE_TAG#velocear-}" --notes "Compact Home, faster repeat searches, offline playlist and trip mixes with smooth transitions, and a sleep timer. Linux adds optional beat alignment and volume leveling with FFmpeg. Android is a debug-signed APK preview. iPhone is an unsigned SideStore preview." Velocear-linux-x86_64.tar.gz Velocear.ipa Velocear.apk SHA256SUMS.txt
+          sha256sum Velocear-linux-x86_64.tar.gz Velocear-Windows-x64.zip Velocear.ipa Velocear.apk > SHA256SUMS.txt
+          gh release create "$RELEASE_TAG" --verify-tag --prerelease --title "Velocear ${RELEASE_TAG#velocear-}" --notes "First Windows x64 preview, a redesigned desktop workspace, and a playlist mix view with playback order and transition markers. Linux adds FFmpeg-powered tempo estimates, optional beat alignment, volume leveling, and online audio downloads. Android is a debug-signed APK preview. iPhone is an unsigned SideStore preview." Velocear-linux-x86_64.tar.gz Velocear-Windows-x64.zip Velocear.ipa Velocear.apk SHA256SUMS.txt
