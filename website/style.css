@@ -270,3 +270,20 @@ button:focus-visible{outline:2px solid #e1c2ff;outline-offset:3px}
   margin: 8px 0 0;
   line-height: 1.55;
 }
+
+.comparison-scroll {
+  overflow-x: auto;
+}
+.comparison-scroll:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 4px;
+}
+.comparison-scroll .platform-comparison {
+  min-width: 620px;
+}
+@media(min-width:850px) {
+  .platforms { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media(min-width:1120px) {
+  .platforms { grid-template-columns:repeat(4,minmax(0,1fr)); }
+}

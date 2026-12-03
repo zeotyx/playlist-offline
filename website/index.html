@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Download Velocear, a playlist library and offline music player for Linux, Android, and iPhone.">
+  <meta name="description" content="Download Velocear, a playlist library and offline music player for Linux, Windows, Android, and iPhone.">
   <meta name="color-scheme" content="dark">
   <title>Velocear — Download</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=upcoming-mixes">
-  <script src="downloads.js?v=tour" defer></script>
+  <link rel="stylesheet" href="style.css?v=windows">
+  <script src="downloads.js?v=windows" defer></script>
   <script src="albums.js?v=depth-motion-3" defer></script>
   <script src="taste.js" defer></script>
   <script src="tour.js" defer></script>
@@ -22,7 +22,7 @@
     <section class="hero scroll-scene">
       <div>
         <h1>Your playlists.<br>Ready to go.</h1>
-        <p class="intro">Save playlists, listen offline, and follow the lyrics. For Linux, Android, and iPhone.</p>
+        <p class="intro">Save playlists, listen offline, and follow the lyrics. For Linux, Windows, Android, and iPhone.</p>
         <div class="hero-actions">
           <a id="device-download" class="button" href="#downloads">Choose a download <span aria-hidden="true">↓</span></a>
           <a id="device-install" href="#install">Install instructions</a>
@@ -30,51 +30,58 @@
       </div>
     </section>
     <section id="downloads" class="scroll-scene" aria-labelledby="download-title">
-      <div class="section-head"><h2 id="download-title">Download</h2><p id="release-state" role="status">v1.1.0-beta.2 · Preview release</p></div>
+      <div class="section-head"><h2 id="download-title">Download</h2><p id="release-state" role="status">v1.1.0-beta.3 · Preview release</p></div>
       <div class="platforms">
         <article data-platform="linux">
           <h3>Linux <small>x86-64</small></h3>
           <p>Extract the archive and open Velocear. Playlist downloads use yt-dlp and FFmpeg when installed.</p>
-          <a id="linux-download" class="button" href="https://github.com/zeotyx/playlist-offline/releases/download/velocear-v1.1.0-beta.2/Velocear-linux-x86_64.tar.gz">Download for Linux ↓ · 10.4 MB</a>
+          <a id="linux-download" class="button" href="https://github.com/zeotyx/playlist-offline/releases/download/velocear-v1.1.0-beta.3/Velocear-linux-x86_64.tar.gz">Download for Linux ↓ · 10.5 MB</a>
           <a class="install-link" href="#install-linux">Linux install steps</a>
+        </article>
+        <article data-platform="windows">
+          <h3>Windows <small>x64 preview</small></h3>
+          <p>Extract the ZIP to use the desktop library, import playlists, and play local or saved audio.</p>
+          <a id="windows-download" class="button" href="https://github.com/zeotyx/playlist-offline/releases/download/velocear-v1.1.0-beta.3/Velocear-Windows-x64.zip">Download for Windows ↓ · 13.4 MB</a>
+          <a class="install-link" href="#install-windows">Windows install steps</a>
         </article>
         <article data-platform="android">
           <h3>Android <small>Preview</small></h3>
           <p>Install the APK on your phone to import playlists and play saved audio. Online audio downloads require Linux. This preview may need a fresh install if your previous APK used a different signing key.</p>
-          <a id="android-download" class="button" href="https://github.com/zeotyx/playlist-offline/releases/download/velocear-v1.1.0-beta.2/Velocear.apk">Download Android APK ↓ · 52.6 MB</a>
+          <a id="android-download" class="button" href="https://github.com/zeotyx/playlist-offline/releases/download/velocear-v1.1.0-beta.3/Velocear.apk">Download Android APK ↓ · 52.8 MB</a>
           <a class="install-link" href="#install-android">Android install steps</a>
-          <p id="android-state" hidden>Android preview build pending.</p>
         </article>
         <article data-platform="ios">
           <h3>iPhone <small>Preview</small></h3>
           <p>Download the IPA and sign it with SideStore. The iPhone build supports importing and playback; the Linux audio downloader is desktop only.</p>
-          <a id="ios-download" class="button" href="https://github.com/zeotyx/playlist-offline/releases/download/velocear-v1.1.0-beta.2/Velocear.ipa">Download iPhone IPA ↓ · 7.9 MB</a>
+          <a id="ios-download" class="button" href="https://github.com/zeotyx/playlist-offline/releases/download/velocear-v1.1.0-beta.3/Velocear.ipa">Download iPhone IPA ↓ · 7.9 MB</a>
           <a class="install-link" href="#install-ios">iPhone install steps</a>
         </article>
       </div>
-      <p class="release-links"><a id="release-notes" href="https://github.com/zeotyx/playlist-offline/releases/tag/velocear-v1.1.0-beta.2">Release notes ↗</a><a id="checksums" href="https://github.com/zeotyx/playlist-offline/releases/download/velocear-v1.1.0-beta.2/SHA256SUMS.txt">Checksums ↓</a></p>
+      <p class="release-links"><a id="release-notes" href="https://github.com/zeotyx/playlist-offline/releases/tag/velocear-v1.1.0-beta.3">Release notes ↗</a><a id="checksums" href="https://github.com/zeotyx/playlist-offline/releases/download/velocear-v1.1.0-beta.3/SHA256SUMS.txt">Checksums ↓</a></p>
     </section>
     <section class="release-section" id="compare" aria-labelledby="compare-title">
       <h2 id="compare-title">Compare platforms</h2>
-      <p>Features in the published v1.1.0-beta.2 builds.</p>
-      <table class="platform-comparison">
-        <thead><tr><th scope="col">Feature</th><th scope="col">Linux</th><th scope="col">Android</th><th scope="col">iPhone</th></tr></thead>
-        <tbody>
-          <tr><th scope="row">Published version</th><td>1.1.0-beta.2</td><td>1.1.0-beta.2 preview</td><td>1.1.0-beta.2 preview</td></tr>
-          <tr><th scope="row">Playlist import</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
-          <tr><th scope="row">Play saved audio offline</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
-          <tr><th scope="row">Find and download audio</th><td>With yt-dlp and FFmpeg</td><td>Unavailable</td><td>Unavailable</td></tr>
-          <tr><th scope="row">Now Playing and full lyrics view</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
-          <tr><th scope="row">Smooth mixes and sleep timer</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
-          <tr><th scope="row">Beat alignment and volume leveling</th><td>With FFmpeg</td><td>Unavailable</td><td>Unavailable</td></tr>
-          <tr><th scope="row">Install format</th><td>x86-64 archive</td><td>APK preview</td><td>IPA preview via SideStore</td></tr>
-        </tbody>
-      </table>
+      <p>Features in the published v1.1.0-beta.3 builds.</p>
+      <div class="comparison-scroll" role="region" aria-label="Platform features" tabindex="0">
+        <table class="platform-comparison">
+          <thead><tr><th scope="col">Feature</th><th scope="col">Linux</th><th scope="col">Windows</th><th scope="col">Android</th><th scope="col">iPhone</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Published version</th><td>1.1.0-beta.3</td><td>1.1.0-beta.3</td><td>1.1.0-beta.3</td><td>1.1.0-beta.3</td></tr>
+            <tr><th scope="row">Playlist import and offline playback</th><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+            <tr><th scope="row">Resizable desktop library</th><td>Yes</td><td>Yes</td><td>Unavailable</td><td>Unavailable</td></tr>
+            <tr><th scope="row">Find and download audio</th><td>With yt-dlp and FFmpeg</td><td>Unavailable</td><td>Unavailable</td><td>Unavailable</td></tr>
+            <tr><th scope="row">Remix, transitions, and sleep timer</th><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+            <tr><th scope="row">Tempo estimates, beat alignment, and volume leveling</th><td>With FFmpeg</td><td>Unavailable</td><td>Unavailable</td><td>Unavailable</td></tr>
+            <tr><th scope="row">Install format</th><td>x86-64 archive</td><td>x64 portable ZIP</td><td>APK preview</td><td>IPA via SideStore</td></tr>
+          </tbody>
+        </table>
+      </div>
     </section>
     <section id="install" class="install scroll-scene" aria-labelledby="install-title">
       <div>
         <h2 id="install-title">Install Velocear</h2>
         <details open id="install-linux"><summary>Linux</summary><ol><li>Download and extract the archive.</li><li>Open the extracted <code>Velocear</code> folder and run <code>./Velocear</code>.</li><li>To enable online audio downloads, install yt-dlp and FFmpeg using your distribution’s package manager.</li></ol></details>
+        <details id="install-windows"><summary>Windows x64</summary><ol><li>Download the Windows ZIP and choose Extract All.</li><li>Open the extracted <code>Velocear</code> folder and run <code>velocear.exe</code>. Keep the DLL files and <code>data</code> folder beside it.</li></ol></details>
         <details id="install-android"><summary>Android</summary><ol><li>Download the APK on your Android phone.</li><li>Open the APK from Downloads and follow Android’s install prompts.</li></ol></details>
         <details id="install-ios"><summary>iPhone with SideStore</summary><ol><li><a href="https://docs.sidestore.io/docs/installation/install">Set up SideStore</a> on your iPhone.</li><li>Download the IPA and open it in SideStore from Files.</li><li>Follow SideStore’s signing and installation prompts.</li></ol></details>
       </div>
@@ -82,7 +89,7 @@
     <section class="tour" id="tour" aria-labelledby="tour-title">
       <header class="tour-heading">
         <h2 id="tour-title">Inside Velocear</h2>
-        <p>A preview of the next Velocear release, from playlist search to Now Playing.</p>
+        <p>See playlist search, the library, and Now Playing.</p>
       </header>
       <article class="tour-step scroll-scene">
         <div class="tour-copy">
@@ -152,11 +159,16 @@
     <section class="release-section" id="releases" aria-labelledby="history-title">
       <h2 id="history-title">Release history</h2>
       <article class="upcoming-release" id="upcoming">
-        <h3>New in v1.1.0-beta.2</h3>
-        <p>Home puts playback and saved playlists within easy reach. Start a mix from a saved playlist or pick a duration for an offline trip mix. Both overlap tracks automatically. The sleep timer is in Now Playing.</p>
-        <p>Linux can align transitions between tracks with similar tempos and lower louder tracks using FFmpeg. Android is a preview APK. The unsigned iPhone preview requires SideStore.</p>
+        <h3>New in v1.1.0-beta.3</h3>
+        <p>First Windows x64 preview, a resizable desktop library with playlist search and sorting, and larger playlist artwork. Remix now shows the playback order and the transitions between tracks.</p>
+        <p>Linux supports tempo estimates, beat alignment, and volume leveling with FFmpeg. The Android APK and unsigned iPhone IPA are previews.</p>
       </article>
       <ol class="release-history">
+        <li>
+          <h3><a href="https://github.com/zeotyx/playlist-offline/releases/tag/velocear-v1.1.0-beta.3">Velocear v1.1.0-beta.3</a></h3>
+          <time datetime="2026-12-03">December 3, 2026</time>
+          <p>Windows x64 joins Linux, Android, and iPhone. Includes the redesigned playlist view and desktop workspace.</p>
+        </li>
         <li>
           <h3><a href="https://github.com/zeotyx/playlist-offline/releases/tag/velocear-v1.1.0-beta.2">Velocear v1.1.0-beta.2</a></h3>
           <time datetime="2026-12-03">December 3, 2026</time>
