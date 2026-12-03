@@ -6,14 +6,18 @@ import 'dart:ui' show ImageFilter;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'services.dart';
+import 'playback_preferences.dart';
+import 'media_controls.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await MediaControls.initialize();
   final folder = await getApplicationSupportDirectory();
   await folder.create(recursive: true);
   runApp(
@@ -80,7 +84,26 @@ typedef SavedPlaylist = ({
 });
 
 class _LibraryState extends State<Library> {
-  final player = AudioPlayer();
+  AudioPlayer player = AudioPlayer();
+  AudioPlayer? fadePlayer;
+  String? preloadedId;
+  StreamSubscription<Duration>? positionUpdates;
+  StreamSubscription<Duration>? durationUpdates;
+  StreamSubscription<PlayerState>? mediaStateUpdates;
+  Duration position = Duration.zero;
+  Duration playingDuration = Duration.zero;
+  int crossfadeSeconds = 0;
+  bool offlineAutoplay = false;
+  bool preparingTransition = false;
+  bool crossfading = false;
+  bool changingTrack = false;
+  int playbackRevision = 0;
+  int lastSnapshotSecond = -1;
+  ShuffleStyle shuffle = ShuffleStyle.off;
+  RepeatStyle repeat = RepeatStyle.off;
+  final recentTrackIds = <String>[];
+  Track? resumeTrack;
+  Duration resumePosition = Duration.zero;
   final spotify = Spotify();
   static const spotifyClientId = String.fromEnvironment('SPOTIFY_CLIENT_ID');
   static const jamendoClientId = String.fromEnvironment('JAMENDO_CLIENT_ID');
@@ -134,11 +157,22 @@ class _LibraryState extends State<Library> {
   @override
   void initState() {
     super.initState();
-    completion = player.onPlayerComplete.listen((_) {
-      if (mounted && canSkip(1)) unawaited(run(() => skipTrack(1)));
+    bindPlayback();
+    final media = MediaControls.instance;
+    media?.onPlay = () => playSafely(() async {
+      if (player.state != PlayerState.playing) await togglePlayback();
     });
+    media?.onPause = () => playSafely(() async {
+      if (player.state == PlayerState.playing) await togglePlayback();
+    });
+    media?.onNext = () => playSafely(() => skipTrack(1));
+    media?.onPrevious = () => playSafely(() => skipTrack(-1));
+    media?.onSeek = (target) => playSafely(() => seekTrack(target));
     try {
-      if (!index.existsSync()) return;
+      if (!index.existsSync()) {
+        restorePlayback();
+        return;
+      }
       final data = jsonDecode(index.readAsStringSync());
       title = data['title'];
       palette = AppPalette.values.firstWhere(
@@ -180,6 +214,7 @@ class _LibraryState extends State<Library> {
     } catch (_) {
       message = 'Could not read the saved library.';
     }
+    restorePlayback();
   }
 
   Future<void> save() async {
@@ -414,41 +449,349 @@ class _LibraryState extends State<Library> {
     }
   }
 
-  Future<void> play(Track track, {List<Track>? queue}) async {
-    await player.play(DeviceFileSource(file(track).path));
-    if (!mounted) return;
-    if (queue != null) {
-      playbackQueue = {
-        for (final item in queue)
-          if (file(item).existsSync()) item.id: item,
-      }.values.toList();
+  List<Track> get libraryTracks => {
+    for (final track in tracks) track.id: track,
+    for (final playlist in availablePlaylists.values)
+      for (final track in playlist.tracks) track.id: track,
+  }.values.toList();
+
+  List<Track> get offlineTracks =>
+      libraryTracks.where((track) => file(track).existsSync()).toList();
+
+  File get playbackIndex => File('${widget.folder.path}/playback.json');
+
+  void restorePlayback() {
+    try {
+      if (!playbackIndex.existsSync()) return;
+      final data = jsonDecode(playbackIndex.readAsStringSync());
+      final catalog = {for (final item in offlineTracks) item.id: item};
+      resumeTrack = catalog[data['current']];
+      resumePosition = Duration(milliseconds: data['position'] as int? ?? 0);
+      recentTrackIds.addAll(
+        (data['recent'] as List? ?? []).whereType<String>(),
+      );
+      playbackQueue = [
+        for (final id in (data['queue'] as List? ?? []))
+          if (catalog[id] case final item?) item,
+      ];
+      crossfadeSeconds = (data['crossfade'] as int? ?? 0).clamp(0, 10);
+      offlineAutoplay = data['autoplay'] == true;
+      shuffle = ShuffleStyle.values.firstWhere(
+        (mode) => mode.name == data['shuffle'],
+        orElse: () => ShuffleStyle.off,
+      );
+      repeat = RepeatStyle.values.firstWhere(
+        (mode) => mode.name == data['repeat'],
+        orElse: () => RepeatStyle.off,
+      );
+    } catch (_) {
+      // Playback history is independent of the library.
     }
-    if (!playbackQueue.any((item) => item.id == track.id)) {
-      playbackQueue = [track];
-    }
-    setState(() => currentTrack.value = track);
   }
 
-  bool canSkip(int direction) {
+  void storePlayback() {
+    try {
+      final temp = File('${playbackIndex.path}.tmp');
+      temp.writeAsStringSync(
+        jsonEncode({
+          'current': (playing ?? resumeTrack)?.id,
+          'position':
+              (playing == null ? resumePosition : position).inMilliseconds,
+          'queue': playbackQueue.map((track) => track.id).toList(),
+          'recent': recentTrackIds,
+          'crossfade': crossfadeSeconds,
+          'autoplay': offlineAutoplay,
+          'shuffle': shuffle.name,
+          'repeat': repeat.name,
+        }),
+      );
+      temp.renameSync(playbackIndex.path);
+    } catch (_) {
+      // Playback remains available if the snapshot cannot be written.
+    }
+  }
+
+  void publishPlayback() {
+    MediaControls.instance?.publish(
+      track: playing,
+      playing: player.state == PlayerState.playing,
+      position: position,
+      duration: playingDuration > Duration.zero ? playingDuration : null,
+      canNext: canSkip(1),
+      canPrevious: canSkip(-1),
+    );
+  }
+
+  void bindPlayback() {
+    completion?.cancel();
+    positionUpdates?.cancel();
+    durationUpdates?.cancel();
+    mediaStateUpdates?.cancel();
+    final deck = player;
+    mediaStateUpdates = deck.onPlayerStateChanged.listen(
+      (_) => publishPlayback(),
+    );
+    durationUpdates = deck.onDurationChanged.listen(
+      (duration) => playingDuration = duration,
+    );
+    positionUpdates = deck.onPositionChanged.listen((elapsed) {
+      if (!mounted || changingTrack || deck != player) return;
+      position = elapsed;
+      publishPlayback();
+      if (elapsed.inSeconds ~/ 3 != lastSnapshotSecond) {
+        lastSnapshotSecond = elapsed.inSeconds ~/ 3;
+        storePlayback();
+      }
+      final remaining = playingDuration - elapsed;
+      if (!crossfading &&
+          !preparingTransition &&
+          remaining > const Duration(milliseconds: 350) &&
+          deck.state == PlayerState.playing) {
+        final next = nextTrack(1, automatic: true);
+        if (next != null &&
+            crossfadeSeconds > 0 &&
+            remaining <= Duration(seconds: crossfadeSeconds)) {
+          unawaited(fadeInto(next, remaining));
+        } else if (next != null &&
+            crossfadeSeconds == 0 &&
+            remaining <= const Duration(seconds: 3) &&
+            fadePlayer == null) {
+          unawaited(preloadNext(next));
+        }
+      }
+    });
+    completion = deck.onPlayerComplete.listen((_) {
+      if (!mounted || crossfading || changingTrack || deck != player) return;
+      final next = nextTrack(1, automatic: true);
+      if (next != null) unawaited(playSafely(() => playNextPrepared(next)));
+    });
+  }
+
+  Future<void> preloadNext(Track track) async {
+    if (!file(track).existsSync()) return;
+    final revision = playbackRevision;
+    final incoming = AudioPlayer();
+    preparingTransition = true;
+    fadePlayer = incoming;
+    try {
+      await incoming.setSource(DeviceFileSource(file(track).path));
+      if (mounted && revision == playbackRevision) preloadedId = track.id;
+    } catch (_) {
+      if (mounted && revision == playbackRevision) await cancelFade();
+    } finally {
+      preparingTransition = false;
+    }
+  }
+
+  Future<void> playNextPrepared(Track track) async {
+    final incoming = fadePlayer;
+    if (incoming == null || preloadedId != track.id || changingTrack) {
+      await play(track);
+      return;
+    }
+    changingTrack = true;
+    final outgoing = player;
+    try {
+      await incoming.resume();
+      if (!mounted) return;
+      player = incoming;
+      fadePlayer = null;
+      preloadedId = null;
+      bindPlayback();
+      rememberTrack(track);
+      await outgoing.dispose();
+    } catch (_) {
+      await cancelFade();
+      changingTrack = false;
+      await play(track);
+    } finally {
+      changingTrack = false;
+    }
+  }
+
+  void rememberTrack(Track track, {Duration start = Duration.zero}) {
+    position = start;
+    playingDuration = Duration(seconds: track.seconds);
+    lastSnapshotSecond = -1;
+    resumeTrack = track;
+    resumePosition = start;
+    recentTrackIds.remove(track.id);
+    recentTrackIds.insert(0, track.id);
+    if (recentTrackIds.length > 100) recentTrackIds.removeLast();
+    setState(() => currentTrack.value = track);
+    publishPlayback();
+    storePlayback();
+  }
+
+  Future<void> cancelFade() async {
+    playbackRevision++;
+    final secondary = fadePlayer;
+    fadePlayer = null;
+    preloadedId = null;
+    crossfading = false;
+    if (secondary != null) {
+      await secondary.dispose();
+      await player.setVolume(1);
+    }
+  }
+
+  Future<void> fadeInto(Track track, Duration overlap) async {
+    if (!file(track).existsSync()) return;
+    final revision = playbackRevision;
+    final outgoing = player;
+    preparingTransition = true;
+    final incoming = AudioPlayer();
+    fadePlayer = incoming;
+    try {
+      await incoming.play(DeviceFileSource(file(track).path), volume: 0);
+      if (!mounted || revision != playbackRevision) return;
+      crossfading = true;
+      final watch = Stopwatch()..start();
+      while (watch.elapsed < overlap) {
+        if (!mounted || revision != playbackRevision) return;
+        final gain = (watch.elapsedMicroseconds / overlap.inMicroseconds).clamp(
+          0.0,
+          1.0,
+        );
+        await Future.wait([
+          outgoing.setVolume(1 - gain),
+          incoming.setVolume(gain),
+        ]);
+        await Future<void>.delayed(const Duration(milliseconds: 70));
+      }
+      if (!mounted || revision != playbackRevision) return;
+      await incoming.setVolume(1);
+      if (!mounted || revision != playbackRevision) return;
+      player = incoming;
+      fadePlayer = null;
+      bindPlayback();
+      rememberTrack(track, start: watch.elapsed);
+      await outgoing.dispose();
+    } catch (_) {
+      if (mounted && revision == playbackRevision) {
+        await cancelFade();
+        if (outgoing.state == PlayerState.completed) {
+          unawaited(playSafely(() => play(track)));
+        }
+      }
+    } finally {
+      preparingTransition = false;
+      crossfading = false;
+    }
+  }
+
+  Future<void> play(Track track, {List<Track>? queue, Duration? start}) async {
+    if (changingTrack) return;
+    changingTrack = true;
+    try {
+      await cancelFade();
+      await player.play(DeviceFileSource(file(track).path), position: start);
+      if (!mounted) return;
+      if (queue != null) {
+        final available = {
+          for (final item in queue)
+            if (file(item).existsSync()) item.id: item,
+        }.values;
+        playbackQueue = shuffle == ShuffleStyle.off
+            ? available.toList()
+            : orderPlayback(
+                available,
+                shuffle,
+                first: track,
+                recent: recentTrackIds,
+              );
+      }
+      if (!playbackQueue.any((item) => item.id == track.id))
+        playbackQueue = [track];
+      rememberTrack(track, start: start ?? Duration.zero);
+    } finally {
+      changingTrack = false;
+    }
+  }
+
+  Track? nextTrack(int direction, {bool automatic = false}) {
     final current = playbackQueue.indexWhere(
       (track) => track.id == playing?.id,
     );
+    if (current < 0) return null;
+    if (automatic && repeat == RepeatStyle.one) return playing;
     final target = current + direction;
-    return current >= 0 && target >= 0 && target < playbackQueue.length;
+    if (target >= 0 && target < playbackQueue.length)
+      return playbackQueue[target];
+    if (repeat == RepeatStyle.all)
+      return direction > 0 ? playbackQueue.first : playbackQueue.last;
+    if (automatic && offlineAutoplay) {
+      final choices = offlineTracks.where((track) => track.id != playing?.id);
+      return orderPlayback(
+        choices,
+        ShuffleStyle.smart,
+        recent: recentTrackIds,
+      ).firstOrNull;
+    }
+    return null;
   }
 
+  bool canSkip(int direction) => nextTrack(direction) != null;
+
   Future<void> skipTrack(int direction) async {
-    if (!canSkip(direction)) return;
-    final current = playbackQueue.indexWhere(
-      (track) => track.id == playing!.id,
+    final next = nextTrack(direction);
+    if (next != null) await play(next);
+  }
+
+  Future<void> seekTrack(Duration target) async {
+    await cancelFade();
+    await player.seek(target);
+    position = target;
+    storePlayback();
+  }
+
+  Future<void> togglePlayback() async {
+    await cancelFade();
+    if (player.state == PlayerState.playing) {
+      await player.pause();
+      storePlayback();
+    } else if (player.state == PlayerState.paused) {
+      await player.resume();
+    } else if (playing ?? resumeTrack case final track?) {
+      await play(track, start: playing == null ? resumePosition : null);
+    }
+  }
+
+  Future<void> playSafely(Future<void> Function() action) async {
+    try {
+      await action();
+    } catch (_) {
+      if (mounted) setState(() => message = 'Could not play this audio file.');
+    }
+  }
+
+  Future<void> startTripMix(int minutes) async {
+    final mix = tripMix(
+      offlineTracks,
+      Duration(minutes: minutes),
+      recent: recentTrackIds,
     );
-    await play(playbackQueue[current + direction]);
+    if (mix.isEmpty)
+      throw Exception('Save tracks with a known duration to make a mix.');
+    final mode = shuffle;
+    shuffle = ShuffleStyle.off;
+    try {
+      await play(mix.first, queue: mix);
+    } finally {
+      shuffle = mode;
+      storePlayback();
+    }
   }
 
   @override
   void dispose() {
     playlistImportTimer?.cancel();
+    storePlayback();
     completion?.cancel();
+    positionUpdates?.cancel();
+    durationUpdates?.cancel();
+    mediaStateUpdates?.cancel();
+    fadePlayer?.dispose();
     currentTrack.dispose();
     player.dispose();
     client.dispose();
@@ -634,6 +977,61 @@ class _LibraryState extends State<Library> {
                 },
               ),
               const SizedBox(height: 16),
+              Text('Playback', style: Theme.of(context).textTheme.titleLarge),
+              DropdownButtonFormField<ShuffleStyle>(
+                initialValue: shuffle,
+                decoration: const InputDecoration(labelText: 'Shuffle'),
+                items: [
+                  for (final mode in ShuffleStyle.values)
+                    DropdownMenuItem(value: mode, child: Text(mode.name)),
+                ],
+                onChanged: (mode) {
+                  if (mode == null) return;
+                  setState(() => shuffle = mode);
+                  storePlayback();
+                },
+              ),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<RepeatStyle>(
+                initialValue: repeat,
+                decoration: const InputDecoration(labelText: 'Repeat'),
+                items: [
+                  for (final mode in RepeatStyle.values)
+                    DropdownMenuItem(value: mode, child: Text(mode.name)),
+                ],
+                onChanged: (mode) {
+                  if (mode == null) return;
+                  setState(() => repeat = mode);
+                  storePlayback();
+                },
+              ),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<int>(
+                initialValue: crossfadeSeconds,
+                decoration: const InputDecoration(labelText: 'Crossfade'),
+                items: [
+                  for (final seconds in [0, 2, 4, 6, 8, 10])
+                    DropdownMenuItem(
+                      value: seconds,
+                      child: Text(seconds == 0 ? 'Off' : '$seconds seconds'),
+                    ),
+                ],
+                onChanged: (seconds) {
+                  if (seconds == null) return;
+                  setState(() => crossfadeSeconds = seconds);
+                  storePlayback();
+                },
+              ),
+              StatefulBuilder(
+                builder: (context, update) => SwitchListTile(
+                  title: const Text('Offline autoplay'),
+                  value: offlineAutoplay,
+                  onChanged: (value) {
+                    update(() => offlineAutoplay = value);
+                    storePlayback();
+                  },
+                ),
+              ),
               Text('Import', style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 8),
               TextField(
@@ -775,6 +1173,32 @@ class _LibraryState extends State<Library> {
           sliver: SliverList.list(
             children: [
               if (section == 0) ...[
+                if (resumeTrack case final track?)
+                  ListTile(
+                    leading: cover(track.artwork, 44),
+                    title: const Text('Continue listening'),
+                    subtitle: Text(track.title),
+                    trailing: const Icon(Icons.play_arrow_rounded),
+                    onTap: () =>
+                        playSafely(() => play(track, start: resumePosition)),
+                  ),
+                if (offlineTracks.any((track) => track.seconds > 0))
+                  PopupMenuButton<int>(
+                    tooltip: 'Offline trip mix',
+                    onSelected: (minutes) => run(() => startTripMix(minutes)),
+                    itemBuilder: (context) => [
+                      for (final minutes in [15, 30, 45, 60])
+                        PopupMenuItem(
+                          value: minutes,
+                          child: Text('$minutes minutes'),
+                        ),
+                    ],
+                    child: const ListTile(
+                      leading: Icon(Icons.shuffle_rounded),
+                      title: Text('Offline trip mix'),
+                      trailing: Icon(Icons.chevron_right),
+                    ),
+                  ),
                 reveal(libraryCard(offlineTracks)),
                 if (availablePlaylists.isNotEmpty) ...[
                   const SizedBox(height: 24),
@@ -956,41 +1380,64 @@ class _LibraryState extends State<Library> {
         ),
       ],
     );
-    return Scaffold(
-      body: SafeArea(
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: TweenAnimationBuilder<double>(
-                key: ValueKey(section),
-                tween: Tween(begin: 0.0, end: 1.0),
-                duration: interfaceMotion(context),
-                curve: Curves.easeOutCubic,
-                builder: (context, amount, child) => Opacity(
-                  opacity: amount,
-                  child: Transform.translate(
-                    offset: Offset(0, 7 * (1 - amount)),
-                    child: child,
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.mediaPlayPause): () =>
+            playSafely(togglePlayback),
+        const SingleActivator(LogicalKeyboardKey.mediaTrackNext): () =>
+            playSafely(() => skipTrack(1)),
+        const SingleActivator(LogicalKeyboardKey.mediaTrackPrevious): () =>
+            playSafely(() => skipTrack(-1)),
+        const SingleActivator(
+          LogicalKeyboardKey.arrowRight,
+          control: true,
+        ): () =>
+            playSafely(() => skipTrack(1)),
+        const SingleActivator(
+          LogicalKeyboardKey.arrowLeft,
+          control: true,
+        ): () =>
+            playSafely(() => skipTrack(-1)),
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          body: SafeArea(
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: TweenAnimationBuilder<double>(
+                    key: ValueKey(section),
+                    tween: Tween(begin: 0.0, end: 1.0),
+                    duration: interfaceMotion(context),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, amount, child) => Opacity(
+                      opacity: amount,
+                      child: Transform.translate(
+                        offset: Offset(0, 7 * (1 - amount)),
+                        child: child,
+                      ),
+                    ),
+                    child: content,
                   ),
                 ),
-                child: content,
-              ),
+                Positioned(
+                  top: 10,
+                  left: padding,
+                  right: padding,
+                  child: glassHeader(context),
+                ),
+              ],
             ),
-            Positioned(
-              top: 10,
-              left: padding,
-              right: padding,
-              child: glassHeader(context),
-            ),
-          ],
+          ),
+          bottomNavigationBar: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (playing != null) playerBar(colors),
+              navigationDock(colors),
+            ],
+          ),
         ),
-      ),
-      bottomNavigationBar: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (playing != null) playerBar(colors),
-          navigationDock(colors),
-        ],
       ),
     );
   }
@@ -1848,12 +2295,16 @@ class _LibraryState extends State<Library> {
                   tag: 'playing-cover-${current.id}',
                   child: cover(current.artwork, 240),
                 ),
-                replay: () => play(current),
-                previous: () => run(() => skipTrack(-1)),
-                next: () => run(() => skipTrack(1)),
+                replay: togglePlayback,
+                seek: seekTrack,
+                previous: () => playSafely(() => skipTrack(-1)),
+                next: () => playSafely(() => skipTrack(1)),
                 queue: List.of(playbackQueue),
                 playQueued: (item) => run(() => play(item)),
-                reorderQueue: (order) => playbackQueue = List.of(order),
+                reorderQueue: (order) {
+                  playbackQueue = List.of(order);
+                  storePlayback();
+                },
               );
             },
           ),
@@ -1892,17 +2343,7 @@ class _LibraryState extends State<Library> {
                       final active = snapshot.data == PlayerState.playing;
                       return IconButton.filled(
                         tooltip: active ? 'Pause' : 'Play',
-                        onPressed: busy
-                            ? null
-                            : () => run(() async {
-                                if (active) {
-                                  await player.pause();
-                                } else if (player.state == PlayerState.paused) {
-                                  await player.resume();
-                                } else {
-                                  await play(playing!);
-                                }
-                              }),
+                        onPressed: () => playSafely(togglePlayback),
                         icon: AnimatedSwitcher(
                           duration: MediaQuery.disableAnimationsOf(context)
                               ? Duration.zero
@@ -1933,6 +2374,7 @@ class NowPlaying extends StatefulWidget {
   final Duration position, duration;
   final Widget artwork;
   final Future<void> Function() replay;
+  final Future<void> Function(Duration) seek;
   final VoidCallback? previous, next;
   final List<Track> queue;
   final ValueChanged<Track> playQueued;
@@ -1945,6 +2387,7 @@ class NowPlaying extends StatefulWidget {
     required this.duration,
     required this.artwork,
     required this.replay,
+    required this.seek,
     this.previous,
     this.next,
     required this.queue,
@@ -2112,7 +2555,7 @@ class _NowPlayingState extends State<NowPlaying> {
                     key: full && index == current
                         ? activeLyricKey
                         : ValueKey(index),
-                    onPressed: () => widget.player.seek(lines[index].at),
+                    onPressed: () => widget.seek(lines[index].at),
                     style: TextButton.styleFrom(
                       alignment: Alignment.centerLeft,
                       padding: EdgeInsets.symmetric(
@@ -2345,7 +2788,7 @@ class _NowPlayingState extends State<NowPlaying> {
                                   ? null
                                   : (value) async {
                                       try {
-                                        await player.seek(
+                                        await widget.seek(
                                           Duration(milliseconds: value.round()),
                                         );
                                       } finally {
@@ -2394,15 +2837,7 @@ class _NowPlayingState extends State<NowPlaying> {
                           IconButton.filled(
                             tooltip: active ? 'Pause' : 'Play',
                             iconSize: 32,
-                            onPressed: () async {
-                              if (active) {
-                                await player.pause();
-                              } else if (player.state == PlayerState.paused) {
-                                await player.resume();
-                              } else {
-                                await widget.replay();
-                              }
-                            },
+                            onPressed: widget.replay,
                             icon: Icon(
                               active
                                   ? Icons.pause_rounded
