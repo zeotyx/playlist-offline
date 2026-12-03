@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'desktop_audio_tools.dart';
+
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
@@ -928,8 +930,6 @@ typedef RecordingCandidate = ({
   int score,
 });
 
-bool get supportsDesktopAudioTools => Platform.isLinux || Platform.isWindows;
-
 /// Desktop audio lookup using the locally installed media downloader.
 Future<String?> downloadDesktopAudio(
   Track track,
@@ -945,7 +945,11 @@ Future<String?> downloadDesktopAudio(
     return null;
 
   Future<String> runDownloader(List<String> arguments, Duration timeout) async {
-    final process = await Process.start('yt-dlp', [
+    final converter = bundledAudioTool('ffmpeg');
+    final runtime = bundledAudioTool('deno');
+    final process = await Process.start(audioTool('yt-dlp'), [
+      if (converter != null) ...['--ffmpeg-location', converter],
+      if (runtime != null) ...['--js-runtimes', 'deno:$runtime'],
       '--ignore-config',
       '--socket-timeout',
       '10',

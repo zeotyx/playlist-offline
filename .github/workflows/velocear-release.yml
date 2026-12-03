@@ -88,6 +88,8 @@ jobs:
             if (-not $app.HasExited) { Stop-Process -Id $app.Id }
           }
 
+          python packaging/bundle-audio-tools.py windows $bundle
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path $bundle -DestinationPath 'dist/Velocear-Windows-x64.zip'
       - name: Build Linux bundle
         if: matrix.platform == 'linux'
@@ -99,6 +101,7 @@ jobs:
           mkdir -p dist "$RUNNER_TEMP/Velocear"
           cp -a build/linux/x64/release/bundle/. "$RUNNER_TEMP/Velocear/"
           cp packaging/Velocear "$RUNNER_TEMP/Velocear/Velocear"
+          python3 packaging/bundle-audio-tools.py linux "$RUNNER_TEMP/Velocear"
           tar -C "$RUNNER_TEMP" -czf dist/Velocear-linux-x86_64.tar.gz Velocear
           tar -tzf dist/Velocear-linux-x86_64.tar.gz >/dev/null
       - name: Build iPhone IPA
@@ -167,4 +170,4 @@ jobs:
         run: |
           cd dist
           sha256sum Velocear-linux-x86_64.tar.gz Velocear-Windows-x64.zip Velocear.ipa Velocear.apk > SHA256SUMS.txt
-          gh release create "$RELEASE_TAG" --verify-tag --prerelease --title "Velocear ${RELEASE_TAG#velocear-}" --notes "Download from supported catalogs or direct HTTPS audio links on all four platforms. Import MP3, WAV, FLAC, and M4A into the offline library. Linux and Windows also support optional local downloader and FFmpeg tools. Android is a debug-signed APK preview. iPhone is an unsigned SideStore preview." Velocear-linux-x86_64.tar.gz Velocear-Windows-x64.zip Velocear.ipa Velocear.apk SHA256SUMS.txt
+          gh release create "$RELEASE_TAG" --verify-tag --prerelease --title "Velocear ${RELEASE_TAG#velocear-}" --notes "Download from supported catalogs or direct HTTPS audio links on all four platforms. Import MP3, WAV, FLAC, and M4A into the offline library. Linux and Windows include the downloader, its runtime, and FFmpeg for tempo, beat alignment, and volume leveling. Android is a debug-signed APK preview. iPhone is an unsigned SideStore preview." Velocear-linux-x86_64.tar.gz Velocear-Windows-x64.zip Velocear.ipa Velocear.apk SHA256SUMS.txt

@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'desktop_audio_tools.dart';
+
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -1502,7 +1504,7 @@ class _LibraryState extends State<Library> {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Volume leveling'),
                   subtitle: const Text(
-                    'Reduce loudness jumps between saved tracks. Uses FFmpeg and applies from the next track.',
+                    'Reduce loudness jumps between saved tracks. Applies from the next track.',
                   ),
                   value: volumeLeveling,
                   onChanged: (enabled) {
@@ -1548,7 +1550,7 @@ class _LibraryState extends State<Library> {
                     secondary: const Icon(Icons.equalizer_rounded),
                     title: const Text('Beat-aware crossfade'),
                     subtitle: const Text(
-                      'Uses FFmpeg on downloaded tracks with a similar tempo.',
+                      'Aligns downloaded tracks with a similar tempo.',
                     ),
                     value: beatMix,
                     onChanged: (enabled) {

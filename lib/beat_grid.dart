@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'desktop_audio_tools.dart';
+
 /// A simple pulse estimate for a short window of a local recording.
 typedef BeatGrid = ({double period, double firstBeat});
 
@@ -45,7 +47,7 @@ Future<BeatGrid?> analyzeBeatWindow(File file, double start) async {
   if ((!Platform.isLinux && !Platform.isWindows) || !file.existsSync())
     return null;
   try {
-    final process = await Process.start('ffmpeg', [
+    final process = await Process.start(audioTool('ffmpeg'), [
       '-nostdin',
       '-v',
       'error',
