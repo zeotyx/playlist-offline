@@ -8,6 +8,7 @@ permissions:
 jobs:
   package:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - runner: ubuntu-24.04
@@ -110,6 +111,29 @@ jobs:
           mkdir -p dist
           cp build/PlaylistOffline.ipa dist/Velocear.ipa
           unzip -tq dist/Velocear.ipa
+      - name: Configure Maven Central mirror on Android
+        if: matrix.platform == 'android'
+        run: |
+          gradle_init_dir="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$gradle_init_dir"
+          cat > "$gradle_init_dir/velocear-central-mirror.gradle" <<'GRADLE'
+          def centralMirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+          gradle.beforeSettings { settings ->
+              settings.pluginManagement.repositories {
+                  maven { url = centralMirror }
+                  google()
+                  gradlePluginPortal()
+              }
+              settings.dependencyResolutionManagement.repositories {
+                  maven { url = centralMirror }
+              }
+          }
+          gradle.beforeProject { project ->
+              project.buildscript.repositories {
+                  maven { url = centralMirror }
+              }
+          }
+          GRADLE
       - name: Build Android APK
         if: matrix.platform == 'android'
         env:
