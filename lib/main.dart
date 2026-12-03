@@ -14,6 +14,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'services.dart';
 import 'playback_preferences.dart';
 import 'media_controls.dart';
+import 'beat_grid.dart';
 import 'portable_playlist.dart';
 
 Future<void> main() async {
@@ -95,6 +96,9 @@ class _LibraryState extends State<Library> {
   Duration playingDuration = Duration.zero;
   int crossfadeSeconds = 0;
   bool offlineAutoplay = false;
+  bool beatMix = false;
+  String? beatAnalysisKey;
+  ({Duration transitionAt, Duration incomingAt})? beatCue;
   bool preparingTransition = false;
   bool crossfading = false;
   bool changingTrack = false;
@@ -503,6 +507,7 @@ class _LibraryState extends State<Library> {
       ];
       crossfadeSeconds = (data['crossfade'] as int? ?? 0).clamp(0, 10);
       offlineAutoplay = data['autoplay'] == true;
+      beatMix = data['beatMix'] == true;
       shuffle = ShuffleStyle.values.firstWhere(
         (mode) => mode.name == data['shuffle'],
         orElse: () => ShuffleStyle.off,
@@ -528,6 +533,7 @@ class _LibraryState extends State<Library> {
           'recent': recentTrackIds,
           'crossfade': crossfadeSeconds,
           'autoplay': offlineAutoplay,
+          'beatMix': beatMix,
           'shuffle': shuffle.name,
           'repeat': repeat.name,
         }),
@@ -564,6 +570,7 @@ class _LibraryState extends State<Library> {
     positionUpdates = deck.onPositionChanged.listen((elapsed) {
       if (!mounted || changingTrack || deck != player) return;
       position = elapsed;
+      resumePosition = elapsed;
       publishPlayback();
       if (elapsed.inSeconds ~/ 3 != lastSnapshotSecond) {
         lastSnapshotSecond = elapsed.inSeconds ~/ 3;
@@ -575,10 +582,19 @@ class _LibraryState extends State<Library> {
           remaining > const Duration(milliseconds: 350) &&
           deck.state == PlayerState.playing) {
         final next = nextTrack(1, automatic: true);
-        if (next != null &&
-            crossfadeSeconds > 0 &&
-            remaining <= Duration(seconds: crossfadeSeconds)) {
-          unawaited(fadeInto(next, remaining));
+        if (next != null && crossfadeSeconds > 0) {
+          if (beatMix && Platform.isLinux) {
+            unawaited(prepareBeatCue(next));
+          }
+          final threshold =
+              beatCue?.transitionAt ??
+              playingDuration - Duration(seconds: crossfadeSeconds);
+          if (elapsed >= threshold &&
+              remaining <= Duration(seconds: crossfadeSeconds + 1)) {
+            unawaited(
+              fadeInto(next, remaining, incomingAt: beatCue?.incomingAt),
+            );
+          }
         } else if (next != null &&
             crossfadeSeconds == 0 &&
             remaining <= const Duration(seconds: 3) &&
@@ -636,8 +652,39 @@ class _LibraryState extends State<Library> {
     }
   }
 
+  Future<void> prepareBeatCue(Track next) async {
+    final current = playing;
+    if (current == null || playingDuration <= const Duration(seconds: 14))
+      return;
+    final key = '${current.id}:${next.id}:$crossfadeSeconds';
+    if (beatAnalysisKey == key) return;
+    beatAnalysisKey = key;
+    beatCue = null;
+    final duration = playingDuration;
+    final tail = duration.inMilliseconds / 1000 - 12;
+    final grids = await Future.wait([
+      analyzeBeatWindow(file(current), tail),
+      analyzeBeatWindow(file(next), 0),
+    ]);
+    if (!mounted ||
+        beatAnalysisKey != key ||
+        !beatMix ||
+        grids[0] == null ||
+        grids[1] == null)
+      return;
+    beatCue = alignBeatTransition(
+      outgoing: grids[0]!,
+      incoming: grids[1]!,
+      outgoingWindowStart: tail,
+      total: duration,
+      crossfadeSeconds: crossfadeSeconds,
+    );
+  }
+
   void rememberTrack(Track track, {Duration start = Duration.zero}) {
     position = start;
+    beatAnalysisKey = null;
+    beatCue = null;
     playingDuration = Duration(seconds: track.seconds);
     lastSnapshotSecond = -1;
     resumeTrack = track;
@@ -662,7 +709,11 @@ class _LibraryState extends State<Library> {
     }
   }
 
-  Future<void> fadeInto(Track track, Duration overlap) async {
+  Future<void> fadeInto(
+    Track track,
+    Duration overlap, {
+    Duration? incomingAt,
+  }) async {
     if (!file(track).existsSync()) return;
     final revision = playbackRevision;
     final outgoing = player;
@@ -670,7 +721,11 @@ class _LibraryState extends State<Library> {
     final incoming = AudioPlayer();
     fadePlayer = incoming;
     try {
-      await incoming.play(DeviceFileSource(file(track).path), volume: 0);
+      await incoming.play(
+        DeviceFileSource(file(track).path),
+        volume: 0,
+        position: incomingAt,
+      );
       if (!mounted || revision != playbackRevision) return;
       crossfading = true;
       final watch = Stopwatch()..start();
@@ -692,7 +747,10 @@ class _LibraryState extends State<Library> {
       player = incoming;
       fadePlayer = null;
       bindPlayback();
-      rememberTrack(track, start: watch.elapsed);
+      rememberTrack(
+        track,
+        start: watch.elapsed + (incomingAt ?? Duration.zero),
+      );
       await outgoing.dispose();
     } catch (_) {
       if (mounted && revision == playbackRevision) {
@@ -1059,6 +1117,26 @@ class _LibraryState extends State<Library> {
                   },
                 ),
               ),
+              if (Platform.isLinux)
+                StatefulBuilder(
+                  builder: (context, update) => SwitchListTile(
+                    title: const Text('Beat-aware crossfade'),
+                    subtitle: const Text(
+                      'Uses FFmpeg on downloaded tracks with a similar tempo.',
+                    ),
+                    value: beatMix,
+                    onChanged: (enabled) {
+                      update(() => beatMix = enabled);
+                      beatAnalysisKey = null;
+                      beatCue = null;
+                      if (enabled && crossfadeSeconds == 0) {
+                        crossfadeSeconds = 4;
+                        Navigator.pop(context);
+                      }
+                      storePlayback();
+                    },
+                  ),
+                ),
               Text('Import', style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 8),
               TextField(
