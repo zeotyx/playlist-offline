@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show ImageFilter;
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
@@ -197,6 +196,8 @@ class _LibraryState extends State<Library> {
   final playlistSearchFocus = FocusNode();
   Timer? playlistImportTimer;
   int searchRevision = 0;
+  final deezerSearchCache =
+      <String, ({DateTime expires, List<Playlist> results})>{};
   bool searching = false;
   String searchMessage = "";
   final soundCloudToken = TextEditingController();
@@ -1043,15 +1044,16 @@ class _LibraryState extends State<Library> {
     final revision = ++searchRevision;
     final query = value.trim();
     final canSearch = query.length >= 2 && hasSearchAccess;
+    final cached = canSearch ? cachedPlaylists(query) : null;
     setState(() {
-      searchResults = [];
+      searchResults = cached ?? [];
       searchMessage = query.length >= 2 && !hasSearchAccess
           ? 'Connect your selected service in Settings.'
           : '';
-      searching = canSearch;
+      searching = canSearch && cached == null;
     });
-    if (!canSearch) return;
-    playlistImportTimer = Timer(const Duration(milliseconds: 350), () {
+    if (!canSearch || cached != null) return;
+    playlistImportTimer = Timer(const Duration(milliseconds: 220), () {
       if (mounted && revision == searchRevision)
         unawaited(findPlaylists(query, revision));
     });
@@ -1068,14 +1070,38 @@ class _LibraryState extends State<Library> {
     );
   }
 
+  List<Playlist>? cachedPlaylists(String query) {
+    if (searchSource != PlaylistSource.deezer) return null;
+    final entry = deezerSearchCache[query.toLowerCase()];
+    return entry != null && entry.expires.isAfter(DateTime.now())
+        ? entry.results
+        : null;
+  }
+
   Future<void> findPlaylists(String query, int revision) async {
+    final source = searchSource;
     try {
-      final results = await switch (searchSource) {
-        PlaylistSource.deezer => const Deezer().search(query),
-        PlaylistSource.soundCloud => soundCloud.search(query),
-        PlaylistSource.spotify => spotify.search(query),
-      };
-      if (!mounted || revision != searchRevision) return;
+      final results =
+          cachedPlaylists(query) ??
+          await switch (source) {
+            PlaylistSource.deezer => const Deezer().search(query),
+            PlaylistSource.soundCloud => soundCloud.search(query),
+            PlaylistSource.spotify => spotify.search(query),
+          };
+      if (!mounted || revision != searchRevision || source != searchSource) {
+        return;
+      }
+      if (source == PlaylistSource.deezer &&
+          results.isNotEmpty &&
+          cachedPlaylists(query) == null) {
+        if (deezerSearchCache.length >= 24) {
+          deezerSearchCache.remove(deezerSearchCache.keys.first);
+        }
+        deezerSearchCache[query.toLowerCase()] = (
+          expires: DateTime.now().add(const Duration(minutes: 5)),
+          results: results,
+        );
+      }
       setState(() {
         searchResults = results;
         searching = false;
@@ -1084,7 +1110,9 @@ class _LibraryState extends State<Library> {
             : '';
       });
     } catch (error) {
-      if (!mounted || revision != searchRevision) return;
+      if (!mounted || revision != searchRevision || source != searchSource) {
+        return;
+      }
       setState(() {
         searching = false;
         searchMessage = error.toString().replaceFirst('Exception: ', '');
@@ -1717,58 +1745,54 @@ class _LibraryState extends State<Library> {
   Duration interfaceMotion(BuildContext context) =>
       MediaQuery.disableAnimationsOf(context)
       ? Duration.zero
-      : const Duration(milliseconds: 220);
+      : const Duration(milliseconds: 160);
 
   Widget glassHeader(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(26),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: Container(
-          height: 48,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(26),
-            border: Border.all(color: Colors.white24),
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Color.lerp(
-                  palette.panel,
-                  Colors.white,
-                  .10,
-                )!.withValues(alpha: .80),
-                palette.panel.withValues(alpha: .62),
-              ],
-            ),
-          ),
-          child: Row(
-            children: [
-              Icon(Icons.graphic_eq_rounded, color: colors.primary, size: 20),
-              const SizedBox(width: 10),
-              Expanded(child: playlistSearchField()),
-              const SizedBox(width: 8),
-              IconButton(
-                tooltip: activeTransfers == null
-                    ? 'Downloads'
-                    : 'Downloads in progress',
-                icon: Badge(
-                  isLabelVisible: activeTransfers != null,
-                  child: Icon(
-                    section == 3 ? Icons.download : Icons.download_outlined,
-                    size: 21,
-                  ),
-                ),
-                color: section == 3 ? colors.primary : colors.onSurfaceVariant,
-                onPressed: () {
-                  playlistSearchFocus.unfocus();
-                  setState(() => section = section == 3 ? 1 : 3);
-                },
-              ),
+    return RepaintBoundary(
+      child: Container(
+        height: 48,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(26),
+          border: Border.all(color: Colors.white24),
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color.lerp(
+                palette.panel,
+                Colors.white,
+                .10,
+              )!.withValues(alpha: .97),
+              palette.panel.withValues(alpha: .94),
             ],
           ),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.graphic_eq_rounded, color: colors.primary, size: 20),
+            const SizedBox(width: 10),
+            Expanded(child: playlistSearchField()),
+            const SizedBox(width: 8),
+            IconButton(
+              tooltip: activeTransfers == null
+                  ? 'Downloads'
+                  : 'Downloads in progress',
+              icon: Badge(
+                isLabelVisible: activeTransfers != null,
+                child: Icon(
+                  section == 3 ? Icons.download : Icons.download_outlined,
+                  size: 21,
+                ),
+              ),
+              color: section == 3 ? colors.primary : colors.onSurfaceVariant,
+              onPressed: () {
+                playlistSearchFocus.unfocus();
+                setState(() => section = section == 3 ? 1 : 3);
+              },
+            ),
+          ],
         ),
       ),
     );
@@ -2671,6 +2695,7 @@ class _LibraryState extends State<Library> {
       color: const Color(0xff2c353c),
       child: Icon(Icons.music_note_rounded, size: size * .42),
     );
+    final imagePixels = (size * MediaQuery.devicePixelRatioOf(context)).ceil();
     return ClipRRect(
       borderRadius: BorderRadius.circular(8),
       child: SizedBox.square(
@@ -2679,6 +2704,7 @@ class _LibraryState extends State<Library> {
             ? fallback
             : Image.network(
                 artwork,
+                cacheWidth: imagePixels,
                 fit: BoxFit.cover,
                 errorBuilder: (context, error, stack) => fallback,
               ),
@@ -2997,38 +3023,64 @@ class _LibraryState extends State<Library> {
               itemBuilder: (context) => [
                 PopupMenuItem(
                   value: 'like',
-                  child: Text(
+                  child: menuAction(
+                    liked.contains(track.id)
+                        ? Icons.favorite_rounded
+                        : Icons.favorite_border_rounded,
                     liked.contains(track.id)
                         ? 'Remove from Liked Songs'
                         : 'Like track',
                   ),
                 ),
                 if (available && playing != null) ...[
-                  const PopupMenuItem(value: 'next', child: Text('Play next')),
-                  const PopupMenuItem(
+                  PopupMenuItem(
+                    value: 'next',
+                    child: menuAction(Icons.skip_next_rounded, 'Play next'),
+                  ),
+                  PopupMenuItem(
                     value: 'queue',
-                    child: Text('Add to queue'),
+                    child: menuAction(
+                      Icons.queue_music_rounded,
+                      'Add to queue',
+                    ),
                   ),
                 ],
                 if (!available && Platform.isLinux)
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'alternate',
-                    child: Text('Choose a recording'),
+                    child: menuAction(
+                      Icons.swap_horiz_rounded,
+                      'Choose a recording',
+                    ),
                   ),
                 if (!available)
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'attach',
-                    child: Text('Attach local audio'),
+                    child: menuAction(
+                      Icons.attach_file_rounded,
+                      'Attach local audio',
+                    ),
                   ),
                 if (availablePlaylists.isNotEmpty)
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'playlist',
-                    child: Text('Add to playlist'),
+                    child: menuAction(
+                      Icons.playlist_add_rounded,
+                      'Add to playlist',
+                    ),
                   ),
               ],
             ),
     );
   }
+
+  Widget menuAction(IconData icon, String label) => Row(
+    children: [
+      Icon(icon, size: 20),
+      const SizedBox(width: 12),
+      Flexible(child: Text(label)),
+    ],
+  );
 
   int positionOffset(Track track) =>
       playing?.id == track.id ? position.inMilliseconds : 0;
