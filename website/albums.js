@@ -14,11 +14,12 @@ function paint() {
   });
   for (const [index, scene] of scenes.entries()) {
     const offset = offsets[index];
-    const depth = -Math.abs(offset) * 205;
+    const depth = -Math.abs(offset) * 135;
     scene.style.setProperty('--scene-depth', `${depth}px`);
-    scene.style.setProperty('--scene-lift', `${offset * 24}px`);
-    scene.style.setProperty('--scene-tilt', `${offset * -15}deg`);
-    scene.style.setProperty('--scene-side', `${offset * -24}deg`);
+    scene.style.setProperty('--scene-lift', `${offset * 16}px`);
+    scene.style.setProperty('--scene-tilt', `${offset * -9}deg`);
+    scene.style.setProperty('--scene-side', `${offset * -13}deg`);
+    scene.style.setProperty('--scene-progress', `${offset}`);
   }
 }
 

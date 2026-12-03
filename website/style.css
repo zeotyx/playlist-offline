@@ -95,3 +95,77 @@ button:focus-visible{outline:2px solid #e1c2ff;outline-offset:3px}
   .tour-step,.tour-step:nth-of-type(even){grid-template-columns:minmax(0,1fr)}
   .tour-step:nth-of-type(even) .tour-screen,.tour-step:nth-of-type(even) .tour-copy{grid-area:auto}
 }
+
+/* A continuous, layered space across the full landing page. */
+.scroll-scene {
+  --scene-progress: 0;
+  perspective: 1100px;
+  perspective-origin: 50% 42%;
+  transform-style: preserve-3d;
+}
+.has-scroll-motion .hero > div {
+  transform: translate3d(0, var(--scene-lift), 24px) rotateX(calc(var(--scene-tilt) * .55));
+  transition: transform 120ms linear;
+  text-shadow: 0 16px 44px #09060d55;
+}
+.hero { position:relative; isolation:isolate; }
+.hero::before,.hero::after {
+  content:""; position:absolute; z-index:-1; pointer-events:none; border-radius:50%;
+  transform-style:preserve-3d;
+}
+.hero::before {
+  width:min(66vw,620px); aspect-ratio:1; top:5%; left:50%;
+  transform:translateX(-50%) translateZ(-100px) rotateX(68deg);
+  background:radial-gradient(ellipse,#9c5cd21d 0 28%,#4a2d6621 48%,transparent 72%);
+  filter:blur(2px);
+}
+.hero::after {
+  width:min(52vw,490px); aspect-ratio:1; top:18%; left:50%;
+  transform:translateX(-50%) translateZ(-52px) rotateX(70deg);
+  border:1px solid #e1c2ff13;
+  box-shadow:0 20px 70px #08050c44,inset 0 0 65px #ae72df0c;
+}
+.platforms { perspective:1000px; transform-style:preserve-3d; gap:20px; }
+.platforms article {
+  position:relative; isolation:isolate; overflow:hidden;
+  transform:translateZ(0) rotateY(calc(var(--scene-side, 0deg) * -.16));
+  box-shadow:0 16px 0 -8px #120d18, 0 28px 55px #09060d55;
+  transition:transform 420ms cubic-bezier(.2,.7,.25,1), border-color 300ms, box-shadow 300ms;
+}
+.platforms article::before {
+  content:""; position:absolute; z-index:-1; inset:0; pointer-events:none;
+  background:linear-gradient(145deg,#fff1,transparent 42%),linear-gradient(0deg,#100b1644,transparent 70%);
+}
+.platforms article:nth-child(2) { transform:translateZ(18px) rotateY(calc(var(--scene-side, 0deg) * .12)); }
+.platforms article:nth-child(3) { transform:translateZ(-8px) rotateY(calc(var(--scene-side, 0deg) * -.1)); }
+.platforms article:hover { transform:translateY(-7px) translateZ(32px) rotateY(0); border-color:#c49ae4; box-shadow:0 22px 0 -8px #120d18,0 42px 65px #09060d88; }
+.album-section { perspective:1200px; overflow:hidden; }
+.album-stage { transform-style:preserve-3d; }
+.album-rail { perspective:1200px; transform-style:preserve-3d; align-items:start; }
+.album {
+  position:relative; transform-style:preserve-3d;
+  transform:translate3d(0,0,calc(var(--scene-depth,0px) * -.12)) rotateY(calc(var(--scene-side,0deg) * -.3));
+  transition:transform 500ms cubic-bezier(.2,.7,.25,1),filter 350ms;
+  filter:drop-shadow(0 26px 18px #09060d44);
+}
+.album:nth-child(2) { transform:translate3d(0,18px,34px) rotateY(calc(var(--scene-side,0deg) * .16)); }
+.album:nth-child(3) { transform:translate3d(0,-5px,-24px) rotateY(calc(var(--scene-side,0deg) * -.18)); }
+.album:nth-child(4) { transform:translate3d(0,12px,16px) rotateY(calc(var(--scene-side,0deg) * .23)); }
+.album img { border-radius:9px; box-shadow:0 1px 0 #fff3 inset,0 18px 38px #09060d66; }
+.album:hover { transform:translate3d(0,-10px,58px) rotateY(0); filter:drop-shadow(0 36px 22px #09060d70); }
+.tour-step { perspective:1000px; }
+.tour-screen img { box-shadow:0 1px 0 #fff2 inset,0 30px 60px #08050c77; }
+.install details { transform:translateZ(8px); }
+@media(max-width:700px){
+  .scroll-scene { perspective:900px; }
+  .hero::before { width:92vw; }
+  .hero::after { width:74vw; }
+  .platforms article,.platforms article:nth-child(2),.platforms article:nth-child(3) { transform:translateZ(0); }
+  .album:nth-child(2) { transform:translate3d(0,7px,15px); }
+  .album:nth-child(3) { transform:translate3d(0,-3px,-10px); }
+  .album:nth-child(4) { transform:translate3d(0,5px,8px); }
+}
+@media(prefers-reduced-motion:reduce){
+  .platforms article,.album,.hero>div { transition:none; }
+  .platforms article:hover,.album:hover { transform:none; }
+}
