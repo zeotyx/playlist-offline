@@ -16,6 +16,7 @@ import 'playback_preferences.dart';
 import 'media_controls.dart';
 import 'beat_grid.dart';
 import 'portable_playlist.dart';
+import 'volume_leveling.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -95,6 +96,84 @@ class _LibraryState extends State<Library> {
   Duration position = Duration.zero;
   Duration playingDuration = Duration.zero;
   int crossfadeSeconds = 0;
+  bool volumeLeveling = false;
+  final trackGains = <String, Future<double>>{};
+  double activeGain = 1;
+  Timer? sleepTimer;
+  String? sleepAfterTrack;
+  bool sleepExpired = false;
+
+  Future<double> playbackGain(Track track) async {
+    if (!volumeLeveling || !Platform.isLinux) return 1;
+    final audio = file(track);
+    final stat = await audio.stat();
+    final key = '${audio.path}:${stat.modified}:${stat.size}';
+    return trackGains.putIfAbsent(key, () => measurePlaybackGain(audio));
+  }
+
+  void clearSleepTimer() {
+    sleepTimer?.cancel();
+    sleepTimer = null;
+    sleepAfterTrack = null;
+  }
+
+  Future<void> stopForSleep() async {
+    clearSleepTimer();
+    sleepExpired = true;
+    await cancelFade();
+    if (player.state == PlayerState.playing) await player.pause();
+    storePlayback();
+  }
+
+  Future<void> showSleepTimer(BuildContext sheetContext) async {
+    final choice = await showModalBottomSheet<int>(
+      context: sheetContext,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const ListTile(title: Text('Sleep timer')),
+            for (final minutes in [15, 30, 45, 60])
+              ListTile(
+                title: Text('$minutes minutes'),
+                onTap: () => Navigator.pop(context, minutes),
+              ),
+            ListTile(
+              title: const Text('End of this track'),
+              onTap: playing == null ? null : () => Navigator.pop(context, -1),
+            ),
+            if (sleepTimer != null || sleepAfterTrack != null)
+              ListTile(
+                title: const Text('Turn off timer'),
+                onTap: () => Navigator.pop(context, 0),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    clearSleepTimer();
+    if (choice == -1) {
+      sleepAfterTrack = playing?.id;
+      await cancelFade();
+    } else if (choice > 0) {
+      sleepTimer = Timer(
+        Duration(minutes: choice),
+        () => unawaited(playSafely(stopForSleep)),
+      );
+    }
+    if (!sheetContext.mounted) return;
+    ScaffoldMessenger.of(sheetContext).showSnackBar(
+      SnackBar(
+        content: Text(switch (choice) {
+          -1 => 'Playback will stop after this track.',
+          0 => 'Sleep timer off.',
+          _ => 'Playback will stop in $choice minutes.',
+        }),
+      ),
+    );
+  }
+
   bool offlineAutoplay = false;
   bool beatMix = false;
   String? beatAnalysisKey;
@@ -508,6 +587,7 @@ class _LibraryState extends State<Library> {
       crossfadeSeconds = (data['crossfade'] as int? ?? 0).clamp(0, 10);
       offlineAutoplay = data['autoplay'] == true;
       beatMix = data['beatMix'] == true;
+      volumeLeveling = data['volumeLeveling'] == true;
       shuffle = ShuffleStyle.values.firstWhere(
         (mode) => mode.name == data['shuffle'],
         orElse: () => ShuffleStyle.off,
@@ -534,6 +614,7 @@ class _LibraryState extends State<Library> {
           'crossfade': crossfadeSeconds,
           'autoplay': offlineAutoplay,
           'beatMix': beatMix,
+          'volumeLeveling': volumeLeveling,
           'shuffle': shuffle.name,
           'repeat': repeat.name,
         }),
@@ -577,7 +658,9 @@ class _LibraryState extends State<Library> {
         storePlayback();
       }
       final remaining = playingDuration - elapsed;
-      if (!crossfading &&
+      if (!sleepExpired &&
+          sleepAfterTrack == null &&
+          !crossfading &&
           !preparingTransition &&
           remaining > const Duration(milliseconds: 350) &&
           deck.state == PlayerState.playing) {
@@ -605,6 +688,11 @@ class _LibraryState extends State<Library> {
     });
     completion = deck.onPlayerComplete.listen((_) {
       if (!mounted || crossfading || changingTrack || deck != player) return;
+      if (sleepExpired ||
+          (sleepAfterTrack != null && sleepAfterTrack == playing?.id)) {
+        unawaited(playSafely(stopForSleep));
+        return;
+      }
       final next = nextTrack(1, automatic: true);
       if (next != null) unawaited(playSafely(() => playNextPrepared(next)));
     });
@@ -635,8 +723,12 @@ class _LibraryState extends State<Library> {
     changingTrack = true;
     final outgoing = player;
     try {
+      final gain = await playbackGain(track);
+      if (!mounted || sleepExpired || incoming != fadePlayer) return;
+      await incoming.setVolume(gain);
       await incoming.resume();
-      if (!mounted) return;
+      if (!mounted || sleepExpired || incoming != fadePlayer) return;
+      activeGain = gain;
       player = incoming;
       fadePlayer = null;
       preloadedId = null;
@@ -646,7 +738,7 @@ class _LibraryState extends State<Library> {
     } catch (_) {
       await cancelFade();
       changingTrack = false;
-      await play(track);
+      if (!sleepExpired && sleepAfterTrack == null) await play(track);
     } finally {
       changingTrack = false;
     }
@@ -693,6 +785,10 @@ class _LibraryState extends State<Library> {
     recentTrackIds.insert(0, track.id);
     if (recentTrackIds.length > 100) recentTrackIds.removeLast();
     setState(() => currentTrack.value = track);
+    final upcoming = nextTrack(1, automatic: true);
+    if (volumeLeveling && upcoming != null) {
+      unawaited(playbackGain(upcoming));
+    }
     publishPlayback();
     storePlayback();
   }
@@ -705,7 +801,7 @@ class _LibraryState extends State<Library> {
     crossfading = false;
     if (secondary != null) {
       await secondary.dispose();
-      await player.setVolume(1);
+      await player.setVolume(activeGain);
     }
   }
 
@@ -721,6 +817,8 @@ class _LibraryState extends State<Library> {
     final incoming = AudioPlayer();
     fadePlayer = incoming;
     try {
+      final incomingGain = await playbackGain(track);
+      if (!mounted || revision != playbackRevision) return;
       await incoming.play(
         DeviceFileSource(file(track).path),
         volume: 0,
@@ -736,14 +834,15 @@ class _LibraryState extends State<Library> {
           1.0,
         );
         await Future.wait([
-          outgoing.setVolume(1 - gain),
-          incoming.setVolume(gain),
+          outgoing.setVolume(activeGain * (1 - gain)),
+          incoming.setVolume(incomingGain * gain),
         ]);
         await Future<void>.delayed(const Duration(milliseconds: 70));
       }
       if (!mounted || revision != playbackRevision) return;
-      await incoming.setVolume(1);
+      await incoming.setVolume(incomingGain);
       if (!mounted || revision != playbackRevision) return;
+      activeGain = incomingGain;
       player = incoming;
       fadePlayer = null;
       bindPlayback();
@@ -768,9 +867,20 @@ class _LibraryState extends State<Library> {
   Future<void> play(Track track, {List<Track>? queue, Duration? start}) async {
     if (changingTrack) return;
     changingTrack = true;
+    sleepExpired = false;
     try {
       await cancelFade();
-      await player.play(DeviceFileSource(file(track).path), position: start);
+      if (sleepAfterTrack != track.id) sleepAfterTrack = null;
+      final gain = await playbackGain(track);
+      if (!mounted || sleepExpired) return;
+      await player.play(
+        DeviceFileSource(file(track).path),
+        position: start,
+        volume: gain,
+      );
+      if (!mounted) return;
+      activeGain = gain;
+      if (sleepExpired) await player.pause();
       if (!mounted) return;
       if (queue != null) {
         final available = {
@@ -836,6 +946,7 @@ class _LibraryState extends State<Library> {
       await player.pause();
       storePlayback();
     } else if (player.state == PlayerState.paused) {
+      sleepExpired = false;
       await player.resume();
     } else if (playing ?? resumeTrack case final track?) {
       await play(track, start: playing == null ? resumePosition : null);
@@ -871,6 +982,7 @@ class _LibraryState extends State<Library> {
   @override
   void dispose() {
     playlistImportTimer?.cancel();
+    clearSleepTimer();
     storePlayback();
     completion?.cancel();
     positionUpdates?.cancel();
@@ -1090,6 +1202,19 @@ class _LibraryState extends State<Library> {
                   storePlayback();
                 },
               ),
+              if (Platform.isLinux)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Volume leveling'),
+                  subtitle: const Text(
+                    'Reduce loudness jumps between saved tracks. Uses FFmpeg and applies from the next track.',
+                  ),
+                  value: volumeLeveling,
+                  onChanged: (enabled) {
+                    setState(() => volumeLeveling = enabled);
+                    storePlayback();
+                  },
+                ),
               const SizedBox(height: 8),
               DropdownButtonFormField<int>(
                 initialValue: crossfadeSeconds,
@@ -2936,6 +3061,7 @@ class _LibraryState extends State<Library> {
                   child: cover(current.artwork, 240),
                 ),
                 replay: togglePlayback,
+                sleepTimer: showSleepTimer,
                 seek: seekTrack,
                 previous: () => playSafely(() => skipTrack(-1)),
                 next: () => playSafely(() => skipTrack(1)),
@@ -3040,6 +3166,7 @@ class NowPlaying extends StatefulWidget {
   final Duration position, duration;
   final Widget artwork;
   final Future<void> Function() replay;
+  final Future<void> Function(BuildContext)? sleepTimer;
   final Future<void> Function(Duration) seek;
   final VoidCallback? previous, next;
   final List<Track> queue;
@@ -3058,6 +3185,7 @@ class NowPlaying extends StatefulWidget {
     required this.duration,
     required this.artwork,
     required this.replay,
+    this.sleepTimer,
     required this.seek,
     this.previous,
     this.next,
@@ -3498,6 +3626,12 @@ class _NowPlayingState extends State<NowPlaying> {
       appBar: AppBar(
         title: const Text('Now playing'),
         actions: [
+          if (widget.sleepTimer case final showTimer?)
+            IconButton(
+              tooltip: 'Sleep timer',
+              icon: const Icon(Icons.bedtime_outlined),
+              onPressed: () => showTimer(context),
+            ),
           IconButton(
             tooltip: isLiked ? 'Remove from Liked Songs' : 'Like track',
             icon: Icon(
