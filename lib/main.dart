@@ -1774,7 +1774,12 @@ class _LibraryState extends State<Library> {
                           child: DesktopTrackPanel(
                             key: ValueKey(playing!.id),
                             track: playing!,
-                            artwork: cover(playing!.artwork, 160),
+                            artwork: cover(
+                              playing!.artwork,
+                              MediaQuery.sizeOf(context).height < 600
+                                  ? 112
+                                  : 160,
+                            ),
                             player: player,
                             queue: List.of(playbackQueue),
                             playTrack: (track) => playSafely(() => play(track)),
@@ -3534,13 +3539,13 @@ class _LibraryState extends State<Library> {
               for (final entry in mixes.entries)
                 if (entry.value.isNotEmpty)
                   SizedBox(
-                    width: 218,
+                    width: 202,
                     child: Material(
                       color: theme.colorScheme.surfaceContainerLow,
                       borderRadius: BorderRadius.circular(12),
                       child: ListTile(
                         leading: cover(entry.value.first.artwork, 42),
-                        title: Text('${entry.key}-minute mix'),
+                        title: Text('${entry.key} min mix', maxLines: 1),
                         subtitle: Text(
                           entry.value
                               .map((track) => track.artist)

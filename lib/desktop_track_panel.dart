@@ -78,10 +78,13 @@ class _DesktopTrackPanelState extends State<DesktopTrackPanel> {
               for (final (index, label) in [
                 'Queue',
                 'Lyrics',
+                'Artist',
                 'Credits',
               ].indexed)
                 ChoiceChip(
-                  label: Text(label),
+                  label: Text(label, style: const TextStyle(fontSize: 12)),
+                  labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+                  showCheckmark: false,
                   selected: tab == index,
                   onSelected: (_) => setState(() => tab = index),
                   visualDensity: VisualDensity.compact,
