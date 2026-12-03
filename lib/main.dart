@@ -44,34 +44,76 @@ enum AppPalette {
   const AppPalette(this.label, this.background, this.panel, this.accent);
 }
 
-ThemeData appTheme([AppPalette palette = AppPalette.graphite]) => ThemeData(
-  brightness: Brightness.dark,
-  fontFamily: 'DM Sans',
-  colorScheme: ColorScheme.dark(
+ThemeData appTheme([AppPalette palette = AppPalette.graphite]) {
+  final quietSurface = Color.lerp(palette.background, palette.panel, .55)!;
+  final raisedSurface = Color.lerp(palette.panel, Colors.white, .055)!;
+  final outline = Color.lerp(palette.panel, Colors.white, .13)!;
+  final colors = ColorScheme.dark(
     primary: palette.accent,
-    onPrimary: Color(0xff142527),
+    onPrimary: const Color(0xff142527),
     surface: palette.panel,
-    onSurface: Color(0xfff1f1f3),
-    onSurfaceVariant: Color(0xffababab),
-    secondaryContainer: Color(0xff2c2e36),
-    onSecondaryContainer: Color(0xfff1f1f3),
-    outline: Color(0xff373944),
-  ),
-  scaffoldBackgroundColor: palette.background,
-  textTheme: const TextTheme(
-    titleLarge: TextStyle(fontSize: 24, fontWeight: FontWeight.w500),
-    headlineSmall: TextStyle(fontSize: 28, fontWeight: FontWeight.w500),
-  ),
-  inputDecorationTheme: InputDecorationTheme(
-    filled: true,
-    fillColor: palette.panel,
-    border: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(10),
-      borderSide: BorderSide.none,
+    surfaceContainerLow: quietSurface,
+    surfaceContainer: palette.panel,
+    surfaceContainerHigh: raisedSurface,
+    onSurface: const Color(0xfff1f1f3),
+    onSurfaceVariant: const Color(0xffb5bbbf),
+    secondaryContainer: Color.lerp(palette.panel, palette.accent, .20)!,
+    onSecondaryContainer: const Color(0xfff1f1f3),
+    outline: outline,
+    outlineVariant: outline,
+  );
+  return ThemeData(
+    brightness: Brightness.dark,
+    fontFamily: 'DM Sans',
+    colorScheme: colors,
+    scaffoldBackgroundColor: palette.background,
+    dividerColor: outline,
+    textTheme: const TextTheme(
+      headlineMedium: TextStyle(
+        fontSize: 32,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -.85,
+        height: 1.12,
+      ),
+      headlineSmall: TextStyle(
+        fontSize: 26,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -.50,
+        height: 1.16,
+      ),
+      titleLarge: TextStyle(
+        fontSize: 21,
+        fontWeight: FontWeight.w700,
+        letterSpacing: -.3,
+      ),
+      titleMedium: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
     ),
-    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-  ),
-);
+    cardTheme: CardThemeData(
+      color: quietSurface,
+      elevation: 0,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    ),
+    chipTheme: ChipThemeData(
+      backgroundColor: quietSurface,
+      selectedColor: colors.secondaryContainer,
+      side: BorderSide(color: outline),
+      shape: const StadiumBorder(),
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: quietSurface,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: BorderSide.none,
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: BorderSide(color: palette.accent),
+      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+    ),
+  );
+}
 
 class Library extends StatefulWidget {
   const Library({super.key, required this.folder});
@@ -1840,20 +1882,9 @@ class _LibraryState extends State<Library> {
         height: 48,
         padding: const EdgeInsets.symmetric(horizontal: 14),
         decoration: BoxDecoration(
+          color: colors.surfaceContainerHigh,
           borderRadius: BorderRadius.circular(26),
-          border: Border.all(color: Colors.white24),
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Color.lerp(
-                palette.panel,
-                Colors.white,
-                .10,
-              )!.withValues(alpha: .97),
-              palette.panel.withValues(alpha: .94),
-            ],
-          ),
+          border: Border.all(color: colors.outlineVariant),
         ),
         child: Row(
           children: [
@@ -3784,207 +3815,218 @@ class _LibraryState extends State<Library> {
     final track = playing ?? resumeTrack;
     return Material(
       color: Color.lerp(palette.background, Colors.black, .18),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 170,
-                child: track == null
-                    ? const Text('Choose a track')
-                    : ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: cover(track.artwork, 38),
-                        title: Text(
-                          track.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+      child: SliderTheme(
+        data: SliderTheme.of(context).copyWith(
+          trackHeight: 3,
+          thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+          overlayShape: const RoundSliderOverlayShape(overlayRadius: 13),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 170,
+                  child: track == null
+                      ? const Text('Choose a track')
+                      : ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: cover(track.artwork, 38),
+                          title: Text(
+                            track.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            track.artist,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          onTap: playing == null ? null : showNowPlaying,
                         ),
-                        subtitle: Text(
-                          track.artist,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        onTap: playing == null ? null : showNowPlaying,
-                      ),
-              ),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        IconButton(
-                          tooltip: 'Shuffle: ${shuffle.name}',
-                          icon: const Icon(Icons.shuffle_rounded),
-                          color: shuffle == ShuffleStyle.off
-                              ? null
-                              : colors.primary,
-                          onPressed: () {
-                            setState(() {
-                              shuffle =
-                                  ShuffleStyle.values[(shuffle.index + 1) %
-                                      ShuffleStyle.values.length];
-                              playbackQueue = orderPlayback(
-                                playbackQueue,
-                                shuffle,
-                                first: playing,
+                ),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          IconButton(
+                            tooltip: 'Shuffle: ${shuffle.name}',
+                            icon: const Icon(Icons.shuffle_rounded),
+                            color: shuffle == ShuffleStyle.off
+                                ? null
+                                : colors.primary,
+                            onPressed: () {
+                              setState(() {
+                                shuffle =
+                                    ShuffleStyle.values[(shuffle.index + 1) %
+                                        ShuffleStyle.values.length];
+                                playbackQueue = orderPlayback(
+                                  playbackQueue,
+                                  shuffle,
+                                  first: playing,
+                                );
+                              });
+                              storePlayback();
+                            },
+                          ),
+                          IconButton(
+                            tooltip: 'Previous track',
+                            icon: const Icon(Icons.skip_previous_rounded),
+                            onPressed: canSkip(-1)
+                                ? () => playSafely(() => skipTrack(-1))
+                                : null,
+                          ),
+                          StreamBuilder<PlayerState>(
+                            stream: player.onPlayerStateChanged,
+                            initialData: player.state,
+                            builder: (context, snapshot) {
+                              final active =
+                                  snapshot.data == PlayerState.playing;
+                              return IconButton.filled(
+                                tooltip: active ? 'Pause' : 'Play',
+                                onPressed: track == null
+                                    ? null
+                                    : () => playSafely(togglePlayback),
+                                icon: Icon(
+                                  active
+                                      ? Icons.pause_rounded
+                                      : Icons.play_arrow_rounded,
+                                ),
                               );
-                            });
-                            storePlayback();
-                          },
-                        ),
-                        IconButton(
-                          tooltip: 'Previous track',
-                          icon: const Icon(Icons.skip_previous_rounded),
-                          onPressed: canSkip(-1)
-                              ? () => playSafely(() => skipTrack(-1))
-                              : null,
-                        ),
-                        StreamBuilder<PlayerState>(
-                          stream: player.onPlayerStateChanged,
-                          initialData: player.state,
-                          builder: (context, snapshot) {
-                            final active = snapshot.data == PlayerState.playing;
-                            return IconButton.filled(
-                              tooltip: active ? 'Pause' : 'Play',
-                              onPressed: track == null
-                                  ? null
-                                  : () => playSafely(togglePlayback),
-                              icon: Icon(
-                                active
-                                    ? Icons.pause_rounded
-                                    : Icons.play_arrow_rounded,
-                              ),
-                            );
-                          },
-                        ),
-                        IconButton(
-                          tooltip: 'Next track',
-                          icon: const Icon(Icons.skip_next_rounded),
-                          onPressed: canSkip(1)
-                              ? () => playSafely(() => skipTrack(1))
-                              : null,
-                        ),
-                        IconButton(
-                          tooltip: 'Repeat: ${repeat.name}',
-                          icon: Icon(
-                            repeat == RepeatStyle.one
-                                ? Icons.repeat_one_rounded
-                                : Icons.repeat_rounded,
+                            },
                           ),
-                          color: repeat == RepeatStyle.off
-                              ? null
-                              : colors.primary,
-                          onPressed: () {
-                            setState(
-                              () => repeat =
-                                  RepeatStyle.values[(repeat.index + 1) %
-                                      RepeatStyle.values.length],
-                            );
-                            storePlayback();
-                          },
-                        ),
-                        if (mixingQueue)
-                          const Tooltip(
-                            message: 'Smooth mix active',
-                            child: Icon(
-                              Icons.multitrack_audio_rounded,
-                              size: 18,
+                          IconButton(
+                            tooltip: 'Next track',
+                            icon: const Icon(Icons.skip_next_rounded),
+                            onPressed: canSkip(1)
+                                ? () => playSafely(() => skipTrack(1))
+                                : null,
+                          ),
+                          IconButton(
+                            tooltip: 'Repeat: ${repeat.name}',
+                            icon: Icon(
+                              repeat == RepeatStyle.one
+                                  ? Icons.repeat_one_rounded
+                                  : Icons.repeat_rounded,
                             ),
+                            color: repeat == RepeatStyle.off
+                                ? null
+                                : colors.primary,
+                            onPressed: () {
+                              setState(
+                                () => repeat =
+                                    RepeatStyle.values[(repeat.index + 1) %
+                                        RepeatStyle.values.length],
+                              );
+                              storePlayback();
+                            },
                           ),
-                      ],
-                    ),
-                    StreamBuilder<Duration>(
-                      key: ObjectKey(player),
-                      stream: player.onPositionChanged,
-                      builder: (context, snapshot) {
-                        final total = playingDuration.inMilliseconds;
-                        final elapsed = (snapshot.data ?? position)
-                            .inMilliseconds
-                            .clamp(0, math.max(0, total))
-                            .toInt();
-                        return StatefulBuilder(
-                          builder: (context, update) => Row(
-                            children: [
-                              Text(
-                                playbackTime(Duration(milliseconds: elapsed)),
+                          if (mixingQueue)
+                            const Tooltip(
+                              message: 'Smooth mix active',
+                              child: Icon(
+                                Icons.multitrack_audio_rounded,
+                                size: 18,
                               ),
-                              Expanded(
-                                child: Slider(
-                                  value:
-                                      desktopSeekFraction ??
-                                      (total > 0 ? elapsed / total : 0),
-                                  onChanged: playing == null || total <= 0
-                                      ? null
-                                      : (fraction) => update(
-                                          () => desktopSeekFraction = fraction,
-                                        ),
-                                  onChangeEnd: (fraction) {
-                                    update(() => desktopSeekFraction = null);
-                                    unawaited(
-                                      playSafely(
-                                        () => seekTrack(
-                                          Duration(
-                                            milliseconds: (total * fraction)
-                                                .round(),
+                            ),
+                        ],
+                      ),
+                      StreamBuilder<Duration>(
+                        key: ObjectKey(player),
+                        stream: player.onPositionChanged,
+                        builder: (context, snapshot) {
+                          final total = playingDuration.inMilliseconds;
+                          final elapsed = (snapshot.data ?? position)
+                              .inMilliseconds
+                              .clamp(0, math.max(0, total))
+                              .toInt();
+                          return StatefulBuilder(
+                            builder: (context, update) => Row(
+                              children: [
+                                Text(
+                                  playbackTime(Duration(milliseconds: elapsed)),
+                                ),
+                                Expanded(
+                                  child: Slider(
+                                    value:
+                                        desktopSeekFraction ??
+                                        (total > 0 ? elapsed / total : 0),
+                                    onChanged: playing == null || total <= 0
+                                        ? null
+                                        : (fraction) => update(
+                                            () =>
+                                                desktopSeekFraction = fraction,
+                                          ),
+                                    onChangeEnd: (fraction) {
+                                      update(() => desktopSeekFraction = null);
+                                      unawaited(
+                                        playSafely(
+                                          () => seekTrack(
+                                            Duration(
+                                              milliseconds: (total * fraction)
+                                                  .round(),
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                    );
-                                  },
+                                      );
+                                    },
+                                  ),
                                 ),
-                              ),
-                              Text(playbackTime(playingDuration)),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                  ],
-                ),
-              ),
-              SizedBox(
-                width: 170,
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.volume_up_outlined,
-                      size: 19,
-                      semanticLabel: 'Volume',
-                    ),
-                    Expanded(
-                      child: Slider(
-                        value: playbackVolume,
-                        onChanged: (value) {
-                          setState(() => playbackVolume = value);
-                          if (!crossfading && playing != null) {
-                            unawaited(
-                              playSafely(
-                                () => player.setVolume(activeGain * value),
-                              ),
-                            );
-                          }
+                                Text(playbackTime(playingDuration)),
+                              ],
+                            ),
+                          );
                         },
-                        onChangeEnd: (_) => storePlayback(),
                       ),
-                    ),
-                    IconButton(
-                      tooltip: desktopDetails
-                          ? 'Hide track panel'
-                          : 'Show track panel',
-                      icon: const Icon(Icons.view_sidebar_outlined),
-                      color: desktopDetails ? colors.primary : null,
-                      onPressed: playing == null ? null : toggleDesktopDetails,
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
+                SizedBox(
+                  width: 170,
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.volume_up_outlined,
+                        size: 19,
+                        semanticLabel: 'Volume',
+                      ),
+                      Expanded(
+                        child: Slider(
+                          value: playbackVolume,
+                          onChanged: (value) {
+                            setState(() => playbackVolume = value);
+                            if (!crossfading && playing != null) {
+                              unawaited(
+                                playSafely(
+                                  () => player.setVolume(activeGain * value),
+                                ),
+                              );
+                            }
+                          },
+                          onChangeEnd: (_) => storePlayback(),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: desktopDetails
+                            ? 'Hide track panel'
+                            : 'Show track panel',
+                        icon: const Icon(Icons.view_sidebar_outlined),
+                        color: desktopDetails ? colors.primary : null,
+                        onPressed: playing == null
+                            ? null
+                            : toggleDesktopDetails,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
