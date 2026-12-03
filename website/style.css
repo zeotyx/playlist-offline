@@ -206,3 +206,54 @@ button:focus-visible{outline:2px solid #e1c2ff;outline-offset:3px}
   .reveal-ready { opacity:1!important;transition:none!important;transform:none!important; }
   .album a::after { display:none; }
 }
+
+.release-section {
+  padding-block: clamp(32px, 6vw, 64px);
+}
+.release-section > p {
+  color: var(--dim);
+  margin: 8px 0 20px;
+}
+.platform-comparison {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: clamp(.75rem, 2vw, .95rem);
+}
+.platform-comparison th,
+.platform-comparison td {
+  padding: 12px clamp(4px, 1.5vw, 16px);
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.platform-comparison thead {
+  background: var(--panel);
+}
+.platform-comparison th:first-child {
+  width: 32%;
+}
+.platform-comparison td,
+.release-history time {
+  color: var(--dim);
+}
+.release-history {
+  list-style: none;
+  padding: 0;
+  margin: 20px 0 0;
+}
+.release-history li {
+  margin: 0;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.release-history h3 {
+  color: var(--text);
+  font-size: 1.06rem;
+}
+.release-history time {
+  font-size: .82rem;
+}
+.release-history p {
+  margin: 4px 0 0;
+}

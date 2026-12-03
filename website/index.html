@@ -7,7 +7,7 @@
   <meta name="color-scheme" content="dark">
   <title>Velocear — Download</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=depth-motion-3">
+  <link rel="stylesheet" href="style.css?v=platform-history">
   <script src="downloads.js?v=tour" defer></script>
   <script src="albums.js?v=depth-motion-3" defer></script>
   <script src="taste.js" defer></script>
@@ -16,7 +16,7 @@
 <body>
   <header class="shell mast">
     <a class="brand" href="./"><img src="icon.svg" alt="" width="34" height="34"> Velocear</a>
-    <nav aria-label="Site"><a href="#tour">App tour</a><a href="#music">Music</a><a href="#install">Install</a><a class="nav-download" href="#downloads">Download</a><a href="https://github.com/zeotyx/playlist-offline/releases">Releases ↗</a></nav>
+    <nav aria-label="Site"><a href="#tour">App tour</a><a href="#music">Music</a><a href="#install">Install</a><a href="#releases">History</a><a class="nav-download" href="#downloads">Download</a><a href="https://github.com/zeotyx/playlist-offline/releases">Releases ↗</a></nav>
   </header>
   <main class="shell">
     <section class="hero scroll-scene">
@@ -53,6 +53,19 @@
         </article>
       </div>
       <p class="release-links"><a id="release-notes" href="https://github.com/zeotyx/playlist-offline/releases/tag/velocear-v1.1.0-beta.1">Release notes ↗</a><a id="checksums" href="https://github.com/zeotyx/playlist-offline/releases/download/velocear-v1.1.0-beta.1/SHA256SUMS.txt">Checksums ↓</a></p>
+    </section>
+    <section class="release-section" id="compare" aria-labelledby="compare-title">
+      <h2 id="compare-title">Compare platforms</h2>
+      <p>Features in the builds linked above.</p>
+      <table class="platform-comparison">
+        <thead><tr><th scope="col">Feature</th><th scope="col">Linux</th><th scope="col">Android</th><th scope="col">iPhone</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Playlist import</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+          <tr><th scope="row">Play saved audio offline</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+          <tr><th scope="row">Find and download audio</th><td>With yt-dlp and FFmpeg</td><td>Unavailable</td><td>Unavailable</td></tr>
+          <tr><th scope="row">Install format</th><td>x86-64 archive</td><td>APK preview</td><td>IPA preview via SideStore</td></tr>
+        </tbody>
+      </table>
     </section>
     <section id="install" class="install scroll-scene" aria-labelledby="install-title">
       <div>
@@ -132,10 +145,31 @@
         </div>
       </div>
     </section>
+    <section class="release-section" id="releases" aria-labelledby="history-title">
+      <h2 id="history-title">Release history</h2>
+      <ol class="release-history">
+        <li>
+          <h3><a href="https://github.com/zeotyx/playlist-offline/releases/tag/velocear-v1.1.0-beta.1">Velocear v1.1.0-beta.1</a></h3>
+          <time datetime="2026-12-02">December 2, 2026</time>
+          <p>Linux desktop build, Android preview APK, and an unsigned iPhone preview for SideStore.</p>
+        </li>
+        <li>
+          <h3><a href="https://github.com/zeotyx/playlist-offline/releases/tag/v0.2.0-ios">Playlist Offline 0.2</a></h3>
+          <time datetime="2026-12-02">December 2, 2026</time>
+          <p>Preview with a redesigned interface, cover art in search results, and compact playback controls.</p>
+        </li>
+        <li>
+          <h3><a href="https://github.com/zeotyx/playlist-offline/releases/tag/v0.1.0-ios">Playlist Offline 0.1</a></h3>
+          <time datetime="2026-11-14">November 14, 2026</time>
+          <p>First iPhone preview for AltStore Classic.</p>
+        </li>
+      </ol>
+    </section>
   </main>
   <footer class="shell site-footer">
     <div class="footer-credit">
       <a class="brand" href="./"><img src="icon.svg" alt="" width="34" height="34"> Velocear</a>
+      <p>Velocear by <strong>Axel</strong>.</p>
       <p>Playlist and album details from <a href="https://www.deezer.com/" target="_blank" rel="noopener noreferrer">Deezer</a>. Music download options include <a href="https://www.jamendo.com/" target="_blank" rel="noopener noreferrer">Jamendo</a>.</p>
     </div>
     <div class="footer-links">
