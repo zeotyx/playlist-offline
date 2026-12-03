@@ -16,6 +16,9 @@ jobs:
           - runner: macos-26-intel
             platform: ios
             asset: Velocear.ipa
+          - runner: ubuntu-24.04
+            platform: android
+            asset: Velocear.apk
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -25,6 +28,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+      - uses: actions/setup-java@v4
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '21'
       - name: Set up Flutter
         run: |
           git clone --depth 1 --branch 3.50.0 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
@@ -48,6 +56,16 @@ jobs:
           mkdir -p dist
           cp build/PlaylistOffline.ipa dist/Velocear.ipa
           unzip -tq dist/Velocear.ipa
+      - name: Build Android APK
+        if: matrix.platform == 'android'
+        env:
+          SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
+          JAMENDO_CLIENT_ID: ${{ vars.JAMENDO_CLIENT_ID }}
+        run: |
+          flutter build apk --release --dart-define="SPOTIFY_CLIENT_ID=$SPOTIFY_CLIENT_ID" --dart-define="JAMENDO_CLIENT_ID=$JAMENDO_CLIENT_ID"
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk dist/Velocear.apk
+          unzip -tq dist/Velocear.apk
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.platform }}
@@ -63,12 +81,12 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Publish both packages together
+      - name: Publish all three packages together
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           cd dist
-          sha256sum Velocear-linux-x86_64.tar.gz Velocear.ipa > SHA256SUMS.txt
-          gh release create "$RELEASE_TAG" --verify-tag --prerelease --title "Velocear ${RELEASE_TAG#velocear-}" --notes "Linux desktop build and unsigned iPhone preview for SideStore. Linux online downloads require yt-dlp and FFmpeg. The iPhone build needs device verification." Velocear-linux-x86_64.tar.gz Velocear.ipa SHA256SUMS.txt
+          sha256sum Velocear-linux-x86_64.tar.gz Velocear.ipa Velocear.apk > SHA256SUMS.txt
+          gh release create "$RELEASE_TAG" --verify-tag --prerelease --title "Velocear ${RELEASE_TAG#velocear-}" --notes "Compact Home, faster repeat searches, offline playlist and trip mixes with smooth transitions, and a sleep timer. Linux adds optional beat alignment and volume leveling with FFmpeg. Android is a debug-signed APK preview. iPhone is an unsigned SideStore preview." Velocear-linux-x86_64.tar.gz Velocear.ipa Velocear.apk SHA256SUMS.txt

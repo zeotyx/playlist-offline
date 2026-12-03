@@ -1482,11 +1482,17 @@ class _LibraryState extends State<Library> {
           sliver: SliverList.list(
             children: [
               if (section == 0) ...[
+                libraryCard(offlineTracks),
+                const SizedBox(height: 12),
                 if (resumeTrack case final track?)
                   ListTile(
                     leading: cover(track.artwork, 44),
-                    title: const Text('Continue listening'),
-                    subtitle: Text(track.title),
+                    title: Text(
+                      track.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: const Text('Continue listening'),
                     trailing: const Icon(Icons.play_arrow_rounded),
                     onTap: () =>
                         playSafely(() => play(track, start: resumePosition)),
@@ -1509,7 +1515,6 @@ class _LibraryState extends State<Library> {
                       trailing: Icon(Icons.chevron_right),
                     ),
                   ),
-                reveal(libraryCard(offlineTracks)),
                 if (recentTrackIds.isNotEmpty) ...[
                   const SizedBox(height: 18),
                   Text(
@@ -1913,8 +1918,8 @@ class _LibraryState extends State<Library> {
               border: Border.all(color: Colors.white24),
               boxShadow: [
                 BoxShadow(
-                  color: colors.primary.withValues(alpha: .14),
-                  blurRadius: 22,
+                  color: Colors.black.withValues(alpha: .24),
+                  blurRadius: 14,
                   offset: const Offset(0, 7),
                 ),
               ],
@@ -2356,7 +2361,7 @@ class _LibraryState extends State<Library> {
     return ClipRRect(
       borderRadius: BorderRadius.circular(28),
       child: SizedBox(
-        height: phone ? 210 : 242,
+        height: phone ? 172 : 192,
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -2403,21 +2408,19 @@ class _LibraryState extends State<Library> {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: phone ? 32 : 46,
+                          fontSize: phone ? 30 : 40,
                           height: 1.03,
                           fontWeight: FontWeight.w600,
                           letterSpacing: -1.2,
                         ),
                       ),
                       const SizedBox(height: 10),
-                      const Text(
-                        'Good music goes with you.',
-                        style: TextStyle(
-                          color: Color(0xffdddde5),
-                          fontSize: 15,
+                      if (available.isNotEmpty)
+                        Text(
+                          '${available.length} tracks offline',
+                          style: const TextStyle(color: Color(0xffdddde5)),
                         ),
-                      ),
-                      const SizedBox(height: 20),
+                      const SizedBox(height: 12),
                       FilledButton.icon(
                         style: FilledButton.styleFrom(
                           backgroundColor: palette.accent,
