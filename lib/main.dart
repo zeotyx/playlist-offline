@@ -17,6 +17,7 @@ import 'media_controls.dart';
 import 'beat_grid.dart';
 import 'portable_playlist.dart';
 import 'volume_leveling.dart';
+import 'desktop_track_panel.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -97,6 +98,11 @@ class _LibraryState extends State<Library> {
   Duration playingDuration = Duration.zero;
   int crossfadeSeconds = 0;
   bool mixingQueue = false;
+  double playbackVolume = 1;
+  bool desktopDetails = true;
+  double? desktopSeekFraction;
+  final recentPlaylistIds = <String>[];
+  final pinnedPlaylists = <String>{};
   int get transitionSeconds =>
       mixingQueue && crossfadeSeconds == 0 ? 6 : crossfadeSeconds;
   bool get alignMixBeats => Platform.isLinux && (mixingQueue || beatMix);
@@ -286,6 +292,12 @@ class _LibraryState extends State<Library> {
       if (jamendoClientId.isEmpty)
         jamendo.text = data['jamendo'] as String? ?? '';
       liked.addAll((data['liked'] as List? ?? []).whereType<String>());
+      recentPlaylistIds.addAll(
+        (data['recentPlaylists'] as List? ?? []).whereType<String>(),
+      );
+      pinnedPlaylists.addAll(
+        (data['pinnedPlaylists'] as List? ?? []).whereType<String>(),
+      );
       bookmarks.addAll(Map<String, int>.from(data['bookmarks'] as Map? ?? {}));
       lyricScale = (data['lyricScale'] as num? ?? 1).toDouble().clamp(.8, 1.5);
       lyricOffset = (data['lyricOffset'] as int? ?? 0).clamp(-3000, 3000);
@@ -340,6 +352,8 @@ class _LibraryState extends State<Library> {
         'tracks': tracks.map((track) => track.toJson()).toList(),
         'saved': saved,
         'liked': liked.toList(),
+        'pinnedPlaylists': pinnedPlaylists.toList(),
+        'recentPlaylists': recentPlaylistIds,
         'bookmarks': bookmarks,
         'lyricScale': lyricScale,
         'lyricOffset': lyricOffset,
@@ -594,6 +608,7 @@ class _LibraryState extends State<Library> {
       offlineAutoplay = data['autoplay'] == true;
       beatMix = data['beatMix'] == true;
       mixingQueue = data['mixingQueue'] == true;
+      playbackVolume = (data['volume'] as num? ?? 1).toDouble().clamp(0, 1);
       volumeLeveling = data['volumeLeveling'] == true;
       shuffle = ShuffleStyle.values.firstWhere(
         (mode) => mode.name == data['shuffle'],
@@ -622,6 +637,7 @@ class _LibraryState extends State<Library> {
           'autoplay': offlineAutoplay,
           'beatMix': beatMix,
           'mixingQueue': mixingQueue,
+          'volume': playbackVolume,
           'volumeLeveling': volumeLeveling,
           'shuffle': shuffle.name,
           'repeat': repeat.name,
@@ -740,7 +756,7 @@ class _LibraryState extends State<Library> {
     try {
       final gain = await playbackGain(track);
       if (!mounted || sleepExpired || incoming != fadePlayer) return;
-      await incoming.setVolume(gain);
+      await incoming.setVolume(gain * playbackVolume);
       await incoming.resume();
       if (!mounted || sleepExpired || incoming != fadePlayer) return;
       activeGain = gain;
@@ -816,7 +832,7 @@ class _LibraryState extends State<Library> {
     crossfading = false;
     if (secondary != null) {
       await secondary.dispose();
-      await player.setVolume(activeGain);
+      await player.setVolume(activeGain * playbackVolume);
     }
   }
 
@@ -849,13 +865,17 @@ class _LibraryState extends State<Library> {
           1.0,
         );
         await Future.wait([
-          outgoing.setVolume(activeGain * math.cos(gain * math.pi / 2)),
-          incoming.setVolume(incomingGain * math.sin(gain * math.pi / 2)),
+          outgoing.setVolume(
+            activeGain * playbackVolume * math.cos(gain * math.pi / 2),
+          ),
+          incoming.setVolume(
+            incomingGain * playbackVolume * math.sin(gain * math.pi / 2),
+          ),
         ]);
         await Future<void>.delayed(const Duration(milliseconds: 70));
       }
       if (!mounted || revision != playbackRevision) return;
-      await incoming.setVolume(incomingGain);
+      await incoming.setVolume(incomingGain * playbackVolume);
       if (!mounted || revision != playbackRevision) return;
       activeGain = incomingGain;
       player = incoming;
@@ -884,6 +904,7 @@ class _LibraryState extends State<Library> {
     List<Track>? queue,
     Duration? start,
     bool mix = false,
+    String? playlistId,
   }) async {
     if (changingTrack) return;
     changingTrack = true;
@@ -896,7 +917,7 @@ class _LibraryState extends State<Library> {
       await player.play(
         DeviceFileSource(file(track).path),
         position: start,
-        volume: gain,
+        volume: gain * playbackVolume,
       );
       if (!mounted) return;
       activeGain = gain;
@@ -919,6 +940,12 @@ class _LibraryState extends State<Library> {
       }
       if (!playbackQueue.any((item) => item.id == track.id))
         playbackQueue = [track];
+      if (playlistId != null) {
+        recentPlaylistIds.remove(playlistId);
+        recentPlaylistIds.insert(0, playlistId);
+        if (recentPlaylistIds.length > 12) recentPlaylistIds.removeLast();
+        unawaited(save());
+      }
       rememberTrack(track, start: start ?? Duration.zero);
     } finally {
       changingTrack = false;
@@ -994,7 +1021,7 @@ class _LibraryState extends State<Library> {
     await play(mix.first, queue: mix, mix: true);
   }
 
-  Future<void> mixPlaylist(List<Track> tracks) async {
+  Future<void> mixPlaylist(String id, List<Track> tracks) async {
     final mix = orderPlayback(
       {
         for (final track in tracks)
@@ -1003,7 +1030,8 @@ class _LibraryState extends State<Library> {
       ShuffleStyle.smart,
       recent: recentTrackIds,
     );
-    if (mix.length >= 2) await play(mix.first, queue: mix, mix: true);
+    if (mix.length >= 2)
+      await play(mix.first, queue: mix, mix: true, playlistId: id);
   }
 
   @override
@@ -1478,11 +1506,14 @@ class _LibraryState extends State<Library> {
     final content = CustomScrollView(
       slivers: [
         SliverPadding(
-          padding: EdgeInsets.fromLTRB(padding, 74, padding, 20),
+          padding: EdgeInsets.fromLTRB(padding, desktop ? 18 : 74, padding, 20),
           sliver: SliverList.list(
             children: [
               if (section == 0) ...[
-                libraryCard(offlineTracks),
+                if (desktop)
+                  desktopHome(offlineTracks)
+                else
+                  libraryCard(offlineTracks),
                 const SizedBox(height: 12),
                 if (resumeTrack case final track?)
                   ListTile(
@@ -1497,7 +1528,7 @@ class _LibraryState extends State<Library> {
                     onTap: () =>
                         playSafely(() => play(track, start: resumePosition)),
                   ),
-                if (offlineTracks.any((track) => track.seconds > 0))
+                if (!desktop && offlineTracks.any((track) => track.seconds > 0))
                   PopupMenuButton<int>(
                     tooltip: 'Offline trip mix',
                     onSelected: (minutes) => run(() => startTripMix(minutes)),
@@ -1719,32 +1750,66 @@ class _LibraryState extends State<Library> {
         autofocus: true,
         child: Scaffold(
           body: SafeArea(
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: TweenAnimationBuilder<double>(
-                    key: ValueKey(section),
-                    tween: Tween(begin: 0.0, end: 1.0),
-                    duration: interfaceMotion(context),
-                    curve: Curves.easeOutCubic,
-                    builder: (context, amount, child) => Opacity(
-                      opacity: amount,
-                      child: Transform.translate(
-                        offset: Offset(0, 7 * (1 - amount)),
-                        child: child,
+            child: desktop
+                ? Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      desktopLibrary(colors),
+                      Expanded(
+                        child: Column(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+                              child: glassHeader(context),
+                            ),
+                            Expanded(child: content),
+                          ],
+                        ),
                       ),
-                    ),
-                    child: content,
+                      if (desktopDetails && playing != null)
+                        SizedBox(
+                          width: MediaQuery.sizeOf(context).width >= 1100
+                              ? 300
+                              : 224,
+                          child: DesktopTrackPanel(
+                            key: ValueKey(playing!.id),
+                            track: playing!,
+                            artwork: cover(playing!.artwork, 160),
+                            player: player,
+                            queue: List.of(playbackQueue),
+                            playTrack: (track) => playSafely(() => play(track)),
+                            close: () => setState(() => desktopDetails = false),
+                            openFullPlayer: showNowPlaying,
+                          ),
+                        ),
+                    ],
+                  )
+                : Stack(
+                    children: [
+                      Positioned.fill(
+                        child: TweenAnimationBuilder<double>(
+                          key: ValueKey(section),
+                          tween: Tween(begin: 0.0, end: 1.0),
+                          duration: interfaceMotion(context),
+                          curve: Curves.easeOutCubic,
+                          builder: (context, amount, child) => Opacity(
+                            opacity: amount,
+                            child: Transform.translate(
+                              offset: Offset(0, 7 * (1 - amount)),
+                              child: child,
+                            ),
+                          ),
+                          child: content,
+                        ),
+                      ),
+                      Positioned(
+                        top: 10,
+                        left: padding,
+                        right: padding,
+                        child: glassHeader(context),
+                      ),
+                    ],
                   ),
-                ),
-                Positioned(
-                  top: 10,
-                  left: padding,
-                  right: padding,
-                  child: glassHeader(context),
-                ),
-              ],
-            ),
           ),
           bottomNavigationBar: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1757,8 +1822,12 @@ class _LibraryState extends State<Library> {
                     'Downloads · ${((downloadProgress ?? 0) * 100).round()}% checked',
                   ),
                 ),
-              if (playing != null) playerBar(colors),
-              navigationDock(colors),
+              if (desktop)
+                desktopTransport(colors)
+              else ...[
+                if (playing != null) playerBar(colors),
+                navigationDock(colors),
+              ],
             ],
           ),
         ),
@@ -2073,26 +2142,27 @@ class _LibraryState extends State<Library> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          children: [
-            for (final (index, label) in [
-              'Playlists',
-              'Offline',
-              'Albums',
-              'Liked',
-            ].indexed)
-              ChoiceChip(
-                label: Text(label),
-                selected: libraryTab == index,
-                onSelected: (_) => setState(() {
-                  libraryTab = index;
-                  albumSelection = null;
-                }),
-              ),
-          ],
-        ),
+        if (MediaQuery.sizeOf(context).width < 760)
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final (index, label) in [
+                'Playlists',
+                'Offline',
+                'Albums',
+                'Liked',
+              ].indexed)
+                ChoiceChip(
+                  label: Text(label),
+                  selected: libraryTab == index,
+                  onSelected: (_) => setState(() {
+                    libraryTab = index;
+                    albumSelection = null;
+                  }),
+                ),
+            ],
+          ),
         if (libraryTab == 0) ...[
           const SizedBox(height: 12),
           Text(
@@ -2552,7 +2622,45 @@ class _LibraryState extends State<Library> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      cover(playlistArt(entry.key, entry.value), 112),
+                      PlaylistCoverAction(
+                        artwork: cover(
+                          playlistArt(entry.key, entry.value),
+                          112,
+                        ),
+                        action:
+                            entry.value.tracks.any(
+                              (track) => file(track).existsSync(),
+                            )
+                            ? Padding(
+                                padding: const EdgeInsets.all(4),
+                                child: IconButton.filled(
+                                  tooltip: 'Play ${entry.value.name}',
+                                  icon: const Icon(Icons.play_arrow_rounded),
+                                  onPressed: busy
+                                      ? null
+                                      : () {
+                                          final offline = entry.value.tracks
+                                              .where(
+                                                (track) =>
+                                                    file(track).existsSync(),
+                                              )
+                                              .toList();
+                                          if (offline.isNotEmpty) {
+                                            unawaited(
+                                              playSafely(
+                                                () => play(
+                                                  offline.first,
+                                                  queue: offline,
+                                                  playlistId: entry.key,
+                                                ),
+                                              ),
+                                            );
+                                          }
+                                        },
+                                ),
+                              )
+                            : null,
+                      ),
                       const SizedBox(height: 6),
                       Text(
                         entry.value.name,
@@ -2856,7 +2964,7 @@ class _LibraryState extends State<Library> {
               OutlinedButton.icon(
                 onPressed: busy || count < 2
                     ? null
-                    : () => run(() => mixPlaylist(tracks)),
+                    : () => run(() => mixPlaylist(id, tracks)),
                 icon: const Icon(Icons.multitrack_audio_rounded),
                 label: const Text('Play mix'),
               ),
@@ -2995,7 +3103,29 @@ class _LibraryState extends State<Library> {
                 : playlistArt(selectedPlaylist!, playlist)),
         42,
       ),
-      title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      title: Row(
+        children: [
+          if (available)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: Tooltip(
+                message: 'Available offline',
+                child: Icon(
+                  Icons.download_done_rounded,
+                  size: 15,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+              ),
+            ),
+          Expanded(
+            child: Text(
+              track.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
       subtitle: Text(
         '${track.artist}${available
             ? ' · Offline'
@@ -3010,7 +3140,13 @@ class _LibraryState extends State<Library> {
           : picking
           ? toggle
           : available
-          ? () => run(() => play(track, queue: queue))
+          ? () => run(
+              () => play(
+                track,
+                queue: queue,
+                playlistId: playlist == null ? null : selectedPlaylist,
+              ),
+            )
           : null,
       trailing: picking
           ? Checkbox(
@@ -3185,6 +3321,474 @@ class _LibraryState extends State<Library> {
     );
   }
 
+  void openLibraryFilter(int filter) => setState(() {
+    section = 1;
+    libraryTab = filter;
+    albumSelection = null;
+    openPlaylist(null);
+  });
+
+  List<MapEntry<String, SavedPlaylist>> get desktopPlaylists {
+    return [
+      ...availablePlaylists.entries.where(
+        (entry) => pinnedPlaylists.contains(entry.key),
+      ),
+      ...availablePlaylists.entries.where(
+        (entry) => !pinnedPlaylists.contains(entry.key),
+      ),
+    ];
+  }
+
+  Widget desktopLibrary(ColorScheme colors) {
+    final entries = desktopPlaylists;
+    return SizedBox(
+      width: MediaQuery.sizeOf(context).width >= 1100 ? 242 : 204,
+      child: Material(
+        color: Color.lerp(palette.background, palette.panel, .65),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 8, 8, 2),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.graphic_eq_rounded,
+                    color: colors.primary,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Velocear',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Settings',
+                    onPressed: showSettings,
+                    icon: const Icon(Icons.settings_outlined, size: 19),
+                  ),
+                ],
+              ),
+            ),
+            ListTile(
+              title: const Text('Home'),
+              leading: const Icon(Icons.home_rounded),
+              selected: section == 0,
+              onTap: () => setState(() => section = 0),
+            ),
+            ListTile(
+              title: const Text('Library'),
+              leading: const Icon(Icons.library_music_outlined),
+              selected:
+                  section == 1 && selectedPlaylist == null && libraryTab == 0,
+              onTap: () => openLibraryFilter(0),
+              trailing: IconButton(
+                tooltip: 'New playlist',
+                onPressed: busy ? null : () => editPlaylistName(),
+                icon: const Icon(Icons.add_rounded),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 8, 8),
+              child: Wrap(
+                spacing: 5,
+                runSpacing: 4,
+                children: [
+                  for (final (label, filter) in [
+                    ('Offline', 1),
+                    ('Albums', 2),
+                    ('Liked', 3),
+                  ])
+                    ChoiceChip(
+                      label: Text(label, style: const TextStyle(fontSize: 12)),
+                      labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+                      showCheckmark: false,
+                      selected:
+                          section == 1 &&
+                          selectedPlaylist == null &&
+                          libraryTab == filter,
+                      onSelected: (_) => openLibraryFilter(filter),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView.builder(
+                itemCount: entries.length,
+                itemBuilder: (context, index) {
+                  final entry = entries[index];
+                  final pinned = pinnedPlaylists.contains(entry.key);
+                  return ListTile(
+                    dense: true,
+                    horizontalTitleGap: 8,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                    minLeadingWidth: 36,
+                    selected: section == 1 && selectedPlaylist == entry.key,
+                    leading: cover(playlistArt(entry.key, entry.value), 36),
+                    title: Text(
+                      entry.value.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text('${entry.value.tracks.length} tracks'),
+                    onTap: busy
+                        ? null
+                        : () => setState(() {
+                            section = 1;
+                            openPlaylist(entry.key);
+                          }),
+                    trailing: IconButton(
+                      tooltip: pinned ? 'Unpin playlist' : 'Pin playlist',
+                      constraints: const BoxConstraints.tightFor(
+                        width: 32,
+                        height: 36,
+                      ),
+                      padding: EdgeInsets.zero,
+                      icon: Icon(
+                        pinned
+                            ? Icons.push_pin_rounded
+                            : Icons.push_pin_outlined,
+                        size: 16,
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          if (!pinnedPlaylists.add(entry.key))
+                            pinnedPlaylists.remove(entry.key);
+                        });
+                        unawaited(save());
+                      },
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget desktopHome(List<Track> offline) {
+    final theme = Theme.of(context);
+    final recent = [
+      for (final id in recentPlaylistIds)
+        if (availablePlaylists[id] case final playlist?) MapEntry(id, playlist),
+    ];
+    final mixes = {
+      for (final minutes in [15, 30, 60])
+        minutes: tripMix(
+          offline,
+          Duration(minutes: minutes),
+          recent: recentTrackIds,
+          random: math.Random(minutes),
+        ),
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Listen', style: theme.textTheme.headlineMedium),
+        if (offline.isEmpty && availablePlaylists.isEmpty)
+          TextButton.icon(
+            onPressed: focusPlaylistImport,
+            icon: const Icon(Icons.search_rounded),
+            label: const Text('Find a playlist'),
+          ),
+        if (recent.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text('Recently played playlists', style: theme.textTheme.titleLarge),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final entry in recent.take(6))
+                ActionChip(
+                  avatar: cover(playlistArt(entry.key, entry.value), 22),
+                  label: Text(
+                    entry.value.name,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  onPressed: busy
+                      ? null
+                      : () => setState(() {
+                          section = 1;
+                          openPlaylist(entry.key);
+                        }),
+                ),
+            ],
+          ),
+        ],
+        if (offline.where((track) => track.seconds > 0).length >= 2) ...[
+          const SizedBox(height: 16),
+          Text('Offline mixes', style: theme.textTheme.titleLarge),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              for (final entry in mixes.entries)
+                if (entry.value.isNotEmpty)
+                  SizedBox(
+                    width: 218,
+                    child: Material(
+                      color: theme.colorScheme.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(12),
+                      child: ListTile(
+                        leading: cover(entry.value.first.artwork, 42),
+                        title: Text('${entry.key}-minute mix'),
+                        subtitle: Text(
+                          entry.value
+                              .map((track) => track.artist)
+                              .where((artist) => artist.isNotEmpty)
+                              .toSet()
+                              .take(3)
+                              .join(' · '),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: const Icon(
+                          Icons.multitrack_audio_rounded,
+                          size: 19,
+                        ),
+                        onTap: busy
+                            ? null
+                            : () => run(
+                                () => play(
+                                  entry.value.first,
+                                  queue: entry.value,
+                                  mix: true,
+                                ),
+                              ),
+                      ),
+                    ),
+                  ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget desktopTransport(ColorScheme colors) {
+    final track = playing ?? resumeTrack;
+    return Material(
+      color: Color.lerp(palette.background, Colors.black, .18),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 170,
+                child: track == null
+                    ? const Text('Choose a track')
+                    : ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: cover(track.artwork, 38),
+                        title: Text(
+                          track.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          track.artist,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onTap: playing == null ? null : showNowPlaying,
+                      ),
+              ),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        IconButton(
+                          tooltip: 'Shuffle: ${shuffle.name}',
+                          icon: const Icon(Icons.shuffle_rounded),
+                          color: shuffle == ShuffleStyle.off
+                              ? null
+                              : colors.primary,
+                          onPressed: () {
+                            setState(() {
+                              shuffle =
+                                  ShuffleStyle.values[(shuffle.index + 1) %
+                                      ShuffleStyle.values.length];
+                              playbackQueue = orderPlayback(
+                                playbackQueue,
+                                shuffle,
+                                first: playing,
+                              );
+                            });
+                            storePlayback();
+                          },
+                        ),
+                        IconButton(
+                          tooltip: 'Previous track',
+                          icon: const Icon(Icons.skip_previous_rounded),
+                          onPressed: canSkip(-1)
+                              ? () => playSafely(() => skipTrack(-1))
+                              : null,
+                        ),
+                        StreamBuilder<PlayerState>(
+                          stream: player.onPlayerStateChanged,
+                          initialData: player.state,
+                          builder: (context, snapshot) {
+                            final active = snapshot.data == PlayerState.playing;
+                            return IconButton.filled(
+                              tooltip: active ? 'Pause' : 'Play',
+                              onPressed: track == null
+                                  ? null
+                                  : () => playSafely(togglePlayback),
+                              icon: Icon(
+                                active
+                                    ? Icons.pause_rounded
+                                    : Icons.play_arrow_rounded,
+                              ),
+                            );
+                          },
+                        ),
+                        IconButton(
+                          tooltip: 'Next track',
+                          icon: const Icon(Icons.skip_next_rounded),
+                          onPressed: canSkip(1)
+                              ? () => playSafely(() => skipTrack(1))
+                              : null,
+                        ),
+                        IconButton(
+                          tooltip: 'Repeat: ${repeat.name}',
+                          icon: Icon(
+                            repeat == RepeatStyle.one
+                                ? Icons.repeat_one_rounded
+                                : Icons.repeat_rounded,
+                          ),
+                          color: repeat == RepeatStyle.off
+                              ? null
+                              : colors.primary,
+                          onPressed: () {
+                            setState(
+                              () => repeat =
+                                  RepeatStyle.values[(repeat.index + 1) %
+                                      RepeatStyle.values.length],
+                            );
+                            storePlayback();
+                          },
+                        ),
+                        if (mixingQueue)
+                          const Tooltip(
+                            message: 'Smooth mix active',
+                            child: Icon(
+                              Icons.multitrack_audio_rounded,
+                              size: 18,
+                            ),
+                          ),
+                      ],
+                    ),
+                    StreamBuilder<Duration>(
+                      key: ObjectKey(player),
+                      stream: player.onPositionChanged,
+                      builder: (context, snapshot) {
+                        final total = playingDuration.inMilliseconds;
+                        final elapsed = (snapshot.data ?? position)
+                            .inMilliseconds
+                            .clamp(0, math.max(0, total))
+                            .toInt();
+                        return StatefulBuilder(
+                          builder: (context, update) => Row(
+                            children: [
+                              Text(
+                                playbackTime(Duration(milliseconds: elapsed)),
+                              ),
+                              Expanded(
+                                child: Slider(
+                                  value:
+                                      desktopSeekFraction ??
+                                      (total > 0 ? elapsed / total : 0),
+                                  onChanged: playing == null || total <= 0
+                                      ? null
+                                      : (fraction) => update(
+                                          () => desktopSeekFraction = fraction,
+                                        ),
+                                  onChangeEnd: (fraction) {
+                                    update(() => desktopSeekFraction = null);
+                                    unawaited(
+                                      playSafely(
+                                        () => seekTrack(
+                                          Duration(
+                                            milliseconds: (total * fraction)
+                                                .round(),
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                              Text(playbackTime(playingDuration)),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(
+                width: 170,
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.volume_up_outlined,
+                      size: 19,
+                      semanticLabel: 'Volume',
+                    ),
+                    Expanded(
+                      child: Slider(
+                        value: playbackVolume,
+                        onChanged: (value) {
+                          setState(() => playbackVolume = value);
+                          if (!crossfading && playing != null) {
+                            unawaited(
+                              playSafely(
+                                () => player.setVolume(activeGain * value),
+                              ),
+                            );
+                          }
+                        },
+                        onChangeEnd: (_) => storePlayback(),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: desktopDetails
+                          ? 'Hide track panel'
+                          : 'Show track panel',
+                      icon: const Icon(Icons.view_sidebar_outlined),
+                      color: desktopDetails ? colors.primary : null,
+                      onPressed: playing == null
+                          ? null
+                          : () => setState(
+                              () => desktopDetails = !desktopDetails,
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget playerBar(ColorScheme colors) {
     return SafeArea(
       child: Padding(
@@ -3239,6 +3843,9 @@ class _LibraryState extends State<Library> {
     );
   }
 }
+
+String playbackTime(Duration time) =>
+    '${time.inMinutes}:${(time.inSeconds % 60).toString().padLeft(2, '0')}';
 
 typedef LyricsSettings = ({double scale, int offset, bool follow});
 

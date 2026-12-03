@@ -12,38 +12,55 @@ List<Track> orderPlayback(
   Iterable<String> recent = const [],
   Track? first,
   Random? random,
-}) {
+}) => _playbackOrder(
+  tracks,
+  shuffle,
+  recent: recent,
+  first: first,
+  random: random,
+).toList();
+
+Iterable<Track> _playbackOrder(
+  Iterable<Track> tracks,
+  ShuffleStyle shuffle, {
+  required Iterable<String> recent,
+  Track? first,
+  Random? random,
+}) sync* {
   final remaining = tracks.where((item) => item.id != first?.id).toList();
   if (shuffle != ShuffleStyle.off) remaining.shuffle(random);
-  final ordered = <Track>[?first];
+  if (first != null) yield first;
+  var lastArtist = first?.artist.toLowerCase();
   final heard = recent.toSet();
   while (remaining.isNotEmpty) {
     var next = 0;
     if (shuffle == ShuffleStyle.smart) {
-      final last = ordered.lastOrNull?.artist.toLowerCase();
       int score(Track track) =>
           (heard.contains(track.id) ? 2 : 0) +
-          (track.artist.toLowerCase() == last ? 1 : 0);
+          (track.artist.toLowerCase() == lastArtist ? 1 : 0);
       for (var index = 1; index < remaining.length; index++) {
         if (score(remaining[index]) < score(remaining[next])) next = index;
       }
     }
-    ordered.add(remaining.removeAt(next));
+    final track = remaining.removeAt(next);
+    lastArtist = track.artist.toLowerCase();
+    yield track;
   }
-  return ordered;
 }
 
 List<Track> tripMix(
   Iterable<Track> tracks,
   Duration duration, {
   Iterable<String> recent = const [],
+  Random? random,
 }) {
   var seconds = 0;
   final mix = <Track>[];
-  for (final track in orderPlayback(
+  for (final track in _playbackOrder(
     tracks,
     ShuffleStyle.smart,
     recent: recent,
+    random: random,
   )) {
     if (track.seconds <= 0) continue;
     if (seconds + track.seconds > duration.inSeconds && mix.isNotEmpty)
