@@ -42,7 +42,34 @@ reducedMotion.addEventListener('change', schedule);
 schedule();
 
 const albumRail = document.querySelector('.album-rail');
-if (albumRail) new MutationObserver(schedule).observe(albumRail, {childList: true});
+const revealObserver = !reducedMotion.matches && 'IntersectionObserver' in window
+  ? new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        entry.target.classList.add('is-visible');
+        revealObserver.unobserve(entry.target);
+      }
+    }, {threshold: 0.12, rootMargin: '0px 0px -5% 0px'})
+  : null;
+
+function prepareReveals(root = document) {
+  if (!revealObserver) return;
+  const targets = root.querySelectorAll('.section-head, .platforms article, .install h2, .install details, .tour-heading, .tour-copy, .tour-screen, .album-heading, .album');
+  targets.forEach((target, index) => {
+    if (target.classList.contains('reveal-ready')) return;
+    target.style.setProperty('--reveal-delay', `${Math.min(index % 4, 3) * 70}ms`);
+    target.classList.add('reveal-ready');
+    revealObserver.observe(target);
+  });
+}
+
+prepareReveals();
+if (albumRail) {
+  new MutationObserver(() => {
+    schedule();
+    prepareReveals(albumRail);
+  }).observe(albumRail, {childList: true});
+}
 
 if (matchMedia('(hover: hover) and (pointer: fine)').matches) {
   const tilt = (surface, event) => {
