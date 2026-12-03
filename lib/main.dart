@@ -177,7 +177,8 @@ class _LibraryState extends State<Library> {
   }
 
   Future<void> stopForSleep() async {
-    clearSleepTimer();
+    if (!mounted) return;
+    setState(clearSleepTimer);
     sleepExpired = true;
     await cancelFade();
     if (player.state == PlayerState.playing) await player.pause();
@@ -221,7 +222,8 @@ class _LibraryState extends State<Library> {
         () => unawaited(playSafely(stopForSleep)),
       );
     }
-    if (!sheetContext.mounted) return;
+    if (!mounted || !sheetContext.mounted) return;
+    setState(() {});
     ScaffoldMessenger.of(sheetContext).showSnackBar(
       SnackBar(
         content: Text(switch (choice) {
@@ -229,6 +231,109 @@ class _LibraryState extends State<Library> {
           0 => 'Sleep timer off.',
           _ => 'Playback will stop in $choice minutes.',
         }),
+      ),
+    );
+  }
+
+  Future<void> showMixControls(BuildContext sheetContext) async {
+    await showModalBottomSheet<void>(
+      context: sheetContext,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) {
+          final current = playing;
+          final available = playbackQueue
+              .where((track) => file(track).existsSync())
+              .toList();
+          return SafeArea(
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.all(16),
+              children: [
+                Text(
+                  'Remix & transitions',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 8),
+                ListTile(
+                  leading: const Icon(Icons.multitrack_audio_rounded),
+                  title: Text(
+                    mixingQueue ? 'Remix the queue again' : 'Remix the queue',
+                  ),
+                  subtitle: Text(
+                    available.length < 2
+                        ? 'Queue at least two offline tracks'
+                        : 'Shuffle upcoming tracks and blend the transitions',
+                  ),
+                  onTap: current == null || available.length < 2
+                      ? null
+                      : () {
+                          setState(() {
+                            mixingQueue = true;
+                            playbackQueue = orderPlayback(
+                              available,
+                              ShuffleStyle.smart,
+                              first: current,
+                              recent: recentTrackIds,
+                            );
+                            beatAnalysisKey = null;
+                            beatCue = null;
+                          });
+                          storePlayback();
+                          Navigator.pop(context);
+                        },
+                ),
+                DropdownButtonFormField<int>(
+                  initialValue: crossfadeSeconds,
+                  decoration: const InputDecoration(
+                    labelText: 'Transition duration',
+                    prefixIcon: Icon(Icons.linear_scale_rounded),
+                  ),
+                  items: [
+                    const DropdownMenuItem(
+                      value: 0,
+                      child: Text('Automatic in mixes'),
+                    ),
+                    for (final seconds in [2, 4, 6, 8, 10])
+                      DropdownMenuItem(
+                        value: seconds,
+                        child: Text('$seconds seconds'),
+                      ),
+                  ],
+                  onChanged: (seconds) {
+                    if (seconds == null) return;
+                    setState(() {
+                      crossfadeSeconds = seconds;
+                      beatAnalysisKey = null;
+                      beatCue = null;
+                    });
+                    update(() {});
+                    storePlayback();
+                  },
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  crossfadeSeconds == 0
+                      ? 'Mixes blend tracks for up to 6 seconds. Regular playback uses no overlap.'
+                      : 'Transitions apply to the next pair of tracks.',
+                ),
+                if (mixingQueue)
+                  TextButton.icon(
+                    onPressed: () {
+                      setState(() {
+                        mixingQueue = false;
+                        beatAnalysisKey = null;
+                        beatCue = null;
+                      });
+                      storePlayback();
+                      Navigator.pop(context);
+                    },
+                    icon: const Icon(Icons.stop_circle_outlined),
+                    label: const Text('End remix mode'),
+                  ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -2871,12 +2976,6 @@ class _LibraryState extends State<Library> {
     final selection = selectingTracks
         ? tracks.where((track) => selectedTracks.contains(track.id)).toList()
         : tracks;
-    final url = Uri.tryParse(
-      playlist.url ??
-          (id.startsWith('deezer:')
-              ? 'https://www.deezer.com/playlist/${id.split(':').last}'
-              : ''),
-    );
     final missing = [
       for (final track in tracks)
         if (!file(track).existsSync()) track,
@@ -2944,32 +3043,42 @@ class _LibraryState extends State<Library> {
             spacing: 6,
             runSpacing: 4,
             children: [
-              TextButton(
+              IconButton(
+                tooltip: 'Rename playlist',
+                icon: const Icon(Icons.edit_outlined),
                 onPressed: busy ? null : () => editPlaylistName(id),
-                child: const Text('Rename'),
               ),
-              TextButton(
+              IconButton(
+                tooltip: 'Export playlist',
+                icon: const Icon(Icons.ios_share_rounded),
                 onPressed: busy
                     ? null
                     : () => run(() => exportPlaylistFile(playlist)),
-                child: const Text('Export'),
               ),
               if (tracks.length > 1)
-                TextButton(
+                IconButton(
+                  tooltip: 'Reorder tracks',
+                  icon: const Icon(Icons.reorder_rounded),
                   onPressed: busy ? null : () => reorderPlaylist(id, playlist),
-                  child: const Text('Reorder tracks'),
                 ),
-              TextButton(
-                onPressed: busy ? null : () => removeOfflineAudio(tracks),
-                child: const Text('Remove downloads'),
-              ),
-              FilterChip(
-                label: Text('Missing (${missing.length})'),
-                avatar: const Icon(Icons.filter_list_rounded, size: 17),
-                selected: missingOnly,
-                onSelected: busy
+              IconButton(
+                tooltip: 'Remove downloads',
+                icon: const Icon(Icons.delete_outline_rounded),
+                onPressed: busy || count == 0
                     ? null
-                    : (value) => setState(() => missingOnly = value),
+                    : () => removeOfflineAudio(tracks),
+              ),
+              IconButton(
+                tooltip: 'Missing tracks (${missing.length})',
+                isSelected: missingOnly,
+                icon: const Icon(Icons.filter_list_rounded),
+                selectedIcon: Icon(
+                  Icons.filter_list_rounded,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                onPressed: busy
+                    ? null
+                    : () => setState(() => missingOnly = !missingOnly),
               ),
               if (selectingTracks &&
                   selection.isNotEmpty &&
@@ -3008,7 +3117,7 @@ class _LibraryState extends State<Library> {
                     ? null
                     : () => run(() => mixPlaylist(id, tracks)),
                 icon: const Icon(Icons.multitrack_audio_rounded),
-                label: const Text('Play mix'),
+                label: const Text('Remix'),
               ),
               FilledButton.icon(
                 onPressed:
@@ -3049,13 +3158,6 @@ class _LibraryState extends State<Library> {
                 child: Text(selectingTracks ? 'Done' : 'Select tracks'),
               ),
             ],
-            if (!selectingTracks && url?.scheme == 'https')
-              IconButton(
-                tooltip: 'Open playlist in browser',
-                onPressed: () =>
-                    launchUrl(url!, mode: LaunchMode.externalApplication),
-                icon: const Icon(Icons.open_in_new_rounded, size: 20),
-              ),
             if (selectingTracks) ...[
               TextButton(
                 onPressed: busy
@@ -3318,6 +3420,7 @@ class _LibraryState extends State<Library> {
                 ),
                 replay: togglePlayback,
                 sleepTimer: showSleepTimer,
+                mixControls: showMixControls,
                 mixingQueue: mixingQueue,
                 seek: seekTrack,
                 previous: () => playSafely(() => skipTrack(-1)),
@@ -3925,14 +4028,24 @@ class _LibraryState extends State<Library> {
                               storePlayback();
                             },
                           ),
-                          if (mixingQueue)
-                            const Tooltip(
-                              message: 'Smooth mix active',
-                              child: Icon(
-                                Icons.multitrack_audio_rounded,
-                                size: 18,
-                              ),
+                          IconButton(
+                            tooltip: 'Remix & transitions',
+                            icon: const Icon(Icons.multitrack_audio_rounded),
+                            color: mixingQueue ? colors.primary : null,
+                            onPressed: () => showMixControls(context),
+                          ),
+                          IconButton(
+                            tooltip: 'Sleep timer',
+                            icon: Icon(
+                              sleepTimer != null || sleepAfterTrack != null
+                                  ? Icons.bedtime_rounded
+                                  : Icons.bedtime_outlined,
                             ),
+                            color: sleepTimer != null || sleepAfterTrack != null
+                                ? colors.primary
+                                : null,
+                            onPressed: () => showSleepTimer(context),
+                          ),
                         ],
                       ),
                       StreamBuilder<Duration>(
@@ -4098,6 +4211,7 @@ class NowPlaying extends StatefulWidget {
   final Widget artwork;
   final Future<void> Function() replay;
   final Future<void> Function(BuildContext)? sleepTimer;
+  final Future<void> Function(BuildContext)? mixControls;
   final bool mixingQueue;
   final Future<void> Function(Duration) seek;
   final VoidCallback? previous, next;
@@ -4118,6 +4232,7 @@ class NowPlaying extends StatefulWidget {
     required this.artwork,
     required this.replay,
     this.sleepTimer,
+    this.mixControls,
     this.mixingQueue = false,
     required this.seek,
     this.previous,
@@ -4559,13 +4674,12 @@ class _NowPlayingState extends State<NowPlaying> {
       appBar: AppBar(
         title: const Text('Now playing'),
         actions: [
-          if (widget.mixingQueue)
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8),
-              child: Tooltip(
-                message: 'Mix with smooth transitions',
-                child: Icon(Icons.multitrack_audio_rounded),
-              ),
+          if (widget.mixControls case final showMix?)
+            IconButton(
+              tooltip: 'Remix & transitions',
+              icon: const Icon(Icons.multitrack_audio_rounded),
+              color: widget.mixingQueue ? theme.colorScheme.primary : null,
+              onPressed: () => showMix(context),
             ),
           if (widget.sleepTimer case final showTimer?)
             IconButton(

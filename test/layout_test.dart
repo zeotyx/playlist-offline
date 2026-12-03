@@ -119,6 +119,20 @@ void main() {
       expect(tester.takeException(), isNull);
       await capture(boundary, 'home-${size.width.toInt()}');
       if (size.width == 1280) {
+        await tester.tap(find.byTooltip('Sleep timer'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('15 minutes'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Sleep timer'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Turn off timer'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Remix & transitions'));
+        await tester.pumpAndSettle();
+        expect(find.text('Remix the queue'), findsOneWidget);
+        expect(find.text('Transition duration'), findsOneWidget);
+        Navigator.of(tester.element(find.text('Remix the queue'))).pop();
+        await tester.pumpAndSettle();
         final filter = find.widgetWithText(TextField, 'Filter playlists');
         await tester.enterText(filter, 'sunday');
         await tester.pumpAndSettle();
@@ -167,7 +181,9 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Download missing (1)'), findsOneWidget);
-        await tester.tap(find.text('Missing (1)'));
+        expect(find.byTooltip('Export playlist'), findsOneWidget);
+        expect(find.byTooltip('Open playlist in browser'), findsNothing);
+        await tester.tap(find.byTooltip('Missing tracks (1)'));
         await tester.pumpAndSettle();
         expect(find.text('Night Drive'), findsNothing);
         expect(find.text('Open Road'), findsOneWidget);
