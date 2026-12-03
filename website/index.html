@@ -30,43 +30,43 @@
       </div>
     </section>
     <section id="downloads" class="scroll-scene" aria-labelledby="download-title">
-      <div class="section-head"><h2 id="download-title">Download</h2><p id="release-state" role="status">v1.1.0-beta.1 · Preview release</p></div>
+      <div class="section-head"><h2 id="download-title">Download</h2><p id="release-state" role="status">v1.1.0-beta.2 · Preview release</p></div>
       <div class="platforms">
         <article data-platform="linux">
           <h3>Linux <small>x86-64</small></h3>
           <p>Extract the archive and open Velocear. Playlist downloads use yt-dlp and FFmpeg when installed.</p>
-          <a id="linux-download" class="button" href="https://github.com/zeotyx/playlist-offline/releases/download/velocear-v1.1.0-beta.1/Velocear-linux-x86_64.tar.gz">Download for Linux ↓ · 10.1 MB</a>
+          <a id="linux-download" class="button" href="https://github.com/zeotyx/playlist-offline/releases/download/velocear-v1.1.0-beta.2/Velocear-linux-x86_64.tar.gz">Download for Linux ↓ · 10.4 MB</a>
           <a class="install-link" href="#install-linux">Linux install steps</a>
         </article>
         <article data-platform="android">
           <h3>Android <small>Preview</small></h3>
-          <p>Install the APK on your phone to import playlists and play saved audio. The online audio downloader is Linux only.</p>
-          <a id="android-download" class="button" href="https://github.com/zeotyx/playlist-offline/releases/download/velocear-v1.1.0-beta.1/Velocear.apk">Download Android APK ↓ · 50.1 MB</a>
+          <p>Install the APK on your phone to import playlists and play saved audio. Online audio downloads require Linux. This preview may need a fresh install if your previous APK used a different signing key.</p>
+          <a id="android-download" class="button" href="https://github.com/zeotyx/playlist-offline/releases/download/velocear-v1.1.0-beta.2/Velocear.apk">Download Android APK ↓ · 52.6 MB</a>
           <a class="install-link" href="#install-android">Android install steps</a>
           <p id="android-state" hidden>Android preview build pending.</p>
         </article>
         <article data-platform="ios">
           <h3>iPhone <small>Preview</small></h3>
           <p>Download the IPA and sign it with SideStore. The iPhone build supports importing and playback; the Linux audio downloader is desktop only.</p>
-          <a id="ios-download" class="button" href="https://github.com/zeotyx/playlist-offline/releases/download/velocear-v1.1.0-beta.1/Velocear.ipa">Download iPhone IPA ↓ · 7.5 MB</a>
+          <a id="ios-download" class="button" href="https://github.com/zeotyx/playlist-offline/releases/download/velocear-v1.1.0-beta.2/Velocear.ipa">Download iPhone IPA ↓ · 7.9 MB</a>
           <a class="install-link" href="#install-ios">iPhone install steps</a>
         </article>
       </div>
-      <p class="release-links"><a id="release-notes" href="https://github.com/zeotyx/playlist-offline/releases/tag/velocear-v1.1.0-beta.1">Release notes ↗</a><a id="checksums" href="https://github.com/zeotyx/playlist-offline/releases/download/velocear-v1.1.0-beta.1/SHA256SUMS.txt">Checksums ↓</a></p>
+      <p class="release-links"><a id="release-notes" href="https://github.com/zeotyx/playlist-offline/releases/tag/velocear-v1.1.0-beta.2">Release notes ↗</a><a id="checksums" href="https://github.com/zeotyx/playlist-offline/releases/download/velocear-v1.1.0-beta.2/SHA256SUMS.txt">Checksums ↓</a></p>
     </section>
     <section class="release-section" id="compare" aria-labelledby="compare-title">
       <h2 id="compare-title">Compare platforms</h2>
-      <p>Compare the published v1.1.0-beta.1 builds. Upcoming features are listed below the table.</p>
+      <p>Features in the published v1.1.0-beta.2 builds.</p>
       <table class="platform-comparison">
         <thead><tr><th scope="col">Feature</th><th scope="col">Linux</th><th scope="col">Android</th><th scope="col">iPhone</th></tr></thead>
         <tbody>
-          <tr><th scope="row">Published version</th><td>1.1.0-beta.1</td><td>1.1.0-beta.1 preview</td><td>1.1.0-beta.1 preview</td></tr>
+          <tr><th scope="row">Published version</th><td>1.1.0-beta.2</td><td>1.1.0-beta.2 preview</td><td>1.1.0-beta.2 preview</td></tr>
           <tr><th scope="row">Playlist import</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
           <tr><th scope="row">Play saved audio offline</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
           <tr><th scope="row">Find and download audio</th><td>With yt-dlp and FFmpeg</td><td>Unavailable</td><td>Unavailable</td></tr>
           <tr><th scope="row">Now Playing and full lyrics view</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
-          <tr><th scope="row">Smooth mixes and sleep timer</th><td>Next update</td><td>Next update preview</td><td>Next update preview</td></tr>
-          <tr><th scope="row">Beat alignment and volume leveling</th><td>Next update with FFmpeg</td><td>Unavailable</td><td>Unavailable</td></tr>
+          <tr><th scope="row">Smooth mixes and sleep timer</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+          <tr><th scope="row">Beat alignment and volume leveling</th><td>With FFmpeg</td><td>Unavailable</td><td>Unavailable</td></tr>
           <tr><th scope="row">Install format</th><td>x86-64 archive</td><td>APK preview</td><td>IPA preview via SideStore</td></tr>
         </tbody>
       </table>
@@ -152,11 +152,16 @@
     <section class="release-section" id="releases" aria-labelledby="history-title">
       <h2 id="history-title">Release history</h2>
       <article class="upcoming-release" id="upcoming">
-        <h3>In development</h3>
-        <p>Playlist and trip mixes with overlapping transitions, a sleep timer, quicker repeat searches, and a shorter Home tab. Linux adds beat alignment for tracks with similar tempos and volume leveling with FFmpeg.</p>
-        <p>The updated Linux build is being tested. The Android and iPhone builds still need verification for this update.</p>
+        <h3>New in v1.1.0-beta.2</h3>
+        <p>Home puts playback and saved playlists within easy reach. Start a mix from a saved playlist or pick a duration for an offline trip mix. Both overlap tracks automatically. The sleep timer is in Now Playing.</p>
+        <p>Linux can align transitions between tracks with similar tempos and lower louder tracks using FFmpeg. Android is a preview APK. The unsigned iPhone preview requires SideStore.</p>
       </article>
       <ol class="release-history">
+        <li>
+          <h3><a href="https://github.com/zeotyx/playlist-offline/releases/tag/velocear-v1.1.0-beta.2">Velocear v1.1.0-beta.2</a></h3>
+          <time datetime="2026-12-03">December 3, 2026</time>
+          <p>Compact Home, smoother offline mixes, a sleep timer, quicker repeat searches, and Linux volume leveling.</p>
+        </li>
         <li>
           <h3><a href="https://github.com/zeotyx/playlist-offline/releases/tag/velocear-v1.1.0-beta.1">Velocear v1.1.0-beta.1</a></h3>
           <time datetime="2026-12-02">December 2, 2026</time>
