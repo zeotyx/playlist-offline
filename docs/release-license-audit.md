@@ -14,7 +14,7 @@ The upstream [build run](https://github.com/BtbN/FFmpeg-Builds/actions/runs/4710
 
 ## Package inventory
 
-`pubspec.lock` lists 107 packages: 102 hosted package directories in the local pub cache have a top-level license file, and five are Flutter SDK packages. This is a file-presence check, not an individual license interpretation. `dbus` contains MPL-2.0 text. The application notices contain all direct runtime package names, but a full audit of all 107 license texts and native Gradle, CocoaPods, Windows, and Linux components remains open.
+`pubspec.lock` lists 107 packages: 102 hosted package directories in the local pub cache have a top-level license file, and five are Flutter SDK packages. This is a file-presence check, not an individual license interpretation. `dbus` 0.7.15 contains the MPL-2.0 “Incompatible With Secondary Licenses” notice and is brought in by Linux media integration. The Dart implementation is compiled into the Linux application, so the relationship between this MPL-covered source and the app's GPL-3.0-only terms needs a qualified compatibility review. Do not claim compatibility based on the presence of Flutter notices. The application notices contain all direct runtime package names, but a full audit of all 107 license texts and native Gradle, CocoaPods, Windows, and Linux components remains open.
 
 ## Release blockers before a compliance claim
 
@@ -23,5 +23,6 @@ The upstream [build run](https://github.com/BtbN/FFmpeg-Builds/actions/runs/4710
 3. Rebuild and inspect new release archives containing Velocear's GPL text, the font's OFL text, yt-dlp's third-party notice, and generated Flutter notices on every platform.
 4. Review the origin and license of bundled images and any copied code. The current README attribution for the turntable image does not establish provenance of every shipped image.
 5. Verify the individual package and native dependency licenses and resolve any incompatibilities before asserting complete distribution compliance.
+6. Resolve the MPL-2.0 notice in the Linux `dbus` dependency for the GPL-3.0-only Linux distribution, with legal advice if needed.
 
 Do not silently replace published beta.7 assets. Publish a new, versioned release after these checks are resolved.
