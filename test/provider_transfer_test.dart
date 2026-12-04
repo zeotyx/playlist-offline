@@ -86,6 +86,58 @@ void main() {
     expect(stream.provenance!.canDownload, isFalse);
   });
 
+  test(
+    'Audius provides searchable streaming and downloadable matches',
+    () async {
+      final requests = <Uri>[];
+      final provider = AudiusAudioProvider(
+        'fixture-key',
+        readJson: (uri) async {
+          requests.add(uri);
+          return {
+            'data': [
+              {
+                'id': 'audius-42',
+                'title': track.title,
+                'user': {'name': track.artist},
+                'duration': track.seconds,
+                'downloadable': true,
+                'license': 'cc-by',
+              },
+            ],
+          };
+        },
+      );
+
+      final results = await provider.search(track);
+      expect(requests.single.host, 'api.audius.co');
+      expect(requests.single.path, '/v1/tracks/search');
+      expect(
+        requests.single.queryParameters['query'],
+        '${track.title} ${track.artist}',
+      );
+      expect(results.single.provider, 'Audius');
+      expect(results.single.url.path, '/v1/tracks/audius-42/download');
+      expect(results.single.provenance!.canDownload, isTrue);
+      expect(
+        results.single.provenance!.licenseUrl,
+        'https://creativecommons.org/licenses/by/4.0/',
+      );
+
+      final streams = await provider.search(track, streaming: true);
+      expect(streams.single.url.path, '/v1/tracks/audius-42/stream');
+      expect(streams.single.provenance!.provider, 'Audius');
+    },
+  );
+
+  test('Audius fallback is appended after Archive and Jamendo', () {
+    final providers = Catalogs('', audiusApiKey: 'fixture-key').providers;
+    expect(providers.map((provider) => provider.runtimeType), [
+      ArchiveAudioProvider,
+      AudiusAudioProvider,
+    ]);
+  });
+
   test('provider HTTP errors and rate limiting remain visible', () async {
     for (final status in [429, 503]) {
       final client = MockClient((_) async => http.Response('', status));

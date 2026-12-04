@@ -1,6 +1,6 @@
 # Optional desktop audio tools
 
-Linux and Windows x64 release archives contain the core app. Velocear can start, play local music, and use direct audio and supported catalog downloads without installing desktop tools. Settings → Optional audio tools shows what is installed. Download fallback and alternate recording lookup can request yt-dlp, Deno, and FFmpeg. Beat analysis and volume leveling use FFmpeg. Android and iOS continue to use their existing catalog and playback paths.
+Catalog downloads, recording selection, online playback, and offline playback are built into Velocear on Linux, Windows, Android, and iOS. Catalog availability and download permissions still apply. On Linux and Windows, Settings → Optional audio tools offers FFmpeg for tempo analysis and volume leveling. The sizes below describe the desktop tools used in earlier packaging comparisons.
 
 | Upstream download | Linux x64 | Windows x64 |
 | --- | ---: | ---: |

@@ -715,13 +715,6 @@ class _LibraryState extends State<Library> {
                   onTap: current == null || available.length < 2
                       ? null
                       : () async {
-                          if (supportsDesktopAudioTools &&
-                              desktopTools?.ready(0) != true) {
-                            await requireTools(
-                              'beat alignment for the queue mix',
-                              [0],
-                            );
-                          }
                           if (!mounted || !context.mounted) return;
                           setState(() {
                             mixingQueue = true;
@@ -811,6 +804,10 @@ class _LibraryState extends State<Library> {
   final spotify = Spotify();
   static const spotifyClientId = String.fromEnvironment('SPOTIFY_CLIENT_ID');
   static const jamendoClientId = String.fromEnvironment('JAMENDO_CLIENT_ID');
+  static const audiusApiKey = String.fromEnvironment(
+    'AUDIUS_API_KEY',
+    defaultValue: '0xdcea102486b3ab5de2911d1452248c21fc901292',
+  );
   final client = TextEditingController(text: spotifyClientId);
   final jamendo = TextEditingController(text: jamendoClientId);
   final link = TextEditingController();
@@ -1271,6 +1268,7 @@ class _LibraryState extends State<Library> {
   Future<void> download(
     Track track, {
     bool saveResult = true,
+    bool chooseRecording = false,
     TransferQueue? transfers,
   }) async {
     if (libraryRecoveryBlocked) {
@@ -1295,13 +1293,15 @@ class _LibraryState extends State<Library> {
       Object? onlineError;
       TrackProvenance? source;
       try {
-        source = await Catalogs(jamendo.text.trim()).download(
-          track,
-          (extension) => file(track, extension),
-          transfers: transfers,
-          chooseMatch: (matches) => chooseCatalogMatch(matches, transfers),
-          onProgress: updateProgress,
-        );
+        source = await Catalogs(jamendo.text.trim(), audiusApiKey: audiusApiKey)
+            .download(
+              track,
+              (extension) => file(track, extension),
+              transfers: transfers,
+              chooseMatch: (matches) => chooseCatalogMatch(matches, transfers),
+              alwaysChoose: chooseRecording,
+              onProgress: updateProgress,
+            );
       } on TransferCancelled {
         rethrow;
       } catch (error) {
@@ -1548,8 +1548,10 @@ class _LibraryState extends State<Library> {
       if (nextFile.existsSync()) {
         await incoming.setSource(DeviceFileSource(nextFile.path));
       } else {
-        final match = await Catalogs(jamendo.text.trim())
-            .resolvePlayable(track);
+        final match = await Catalogs(
+          jamendo.text.trim(),
+          audiusApiKey: audiusApiKey,
+        ).resolvePlayable(track);
         if (match == null) return;
         await incoming.setSource(UrlSource(match.url.toString()));
         evidence = match.provenance;
@@ -1734,18 +1736,19 @@ class _LibraryState extends State<Library> {
     try {
       await cancelFade();
       if (sleepAfterTrack != track.id) sleepAfterTrack = null;
-      if (supportsDesktopAudioTools && mix && desktopTools?.ready(0) != true) {
-        await requireTools('beat alignment for the mix', [0]);
-      }
       final gain = await playbackGain(track);
       if (!mounted || sleepExpired) return;
       TrackProvenance? streamEvidence;
       Source source = DeviceFileSource(file(track).path);
       if (!file(track).existsSync()) {
-        final match = await Catalogs(jamendo.text.trim()).resolvePlayable(
-          track,
-          chooseMatch: (matches) => chooseCatalogMatch(matches, null),
-        );
+        final match =
+            await Catalogs(
+              jamendo.text.trim(),
+              audiusApiKey: audiusApiKey,
+            ).resolvePlayable(
+              track,
+              chooseMatch: (matches) => chooseCatalogMatch(matches, null),
+            );
         if (match != null) {
           source = UrlSource(match.url.toString());
           streamEvidence = match.provenance;
@@ -2136,15 +2139,9 @@ class _LibraryState extends State<Library> {
                 StatefulBuilder(
                   builder: (context, update) => ExpansionTile(
                     title: const Text('Optional audio tools'),
-                    subtitle: const Text(
-                      'Recording lookup, beat analysis and volume leveling',
-                    ),
+                    subtitle: const Text('Beat analysis and volume leveling'),
                     children: [
-                      for (
-                        var group = 0;
-                        group < ToolManager.tools.length;
-                        group++
-                      )
+                      for (final group in const [0])
                         ListTile(
                           title: Text(ToolManager.tools[group].join(' and ')),
                           subtitle: Text(
@@ -3177,50 +3174,6 @@ class _LibraryState extends State<Library> {
     });
   }
 
-  Future<void> chooseAlternate(Track track) async {
-    if (!await requireTools('alternate recording lookup', [0, 1, 2])) return;
-    final downloaded = await downloadDesktopAudio(
-      track,
-      file(track, 'mp3'),
-      chooseRecording: (options) async {
-        if (!mounted) return null;
-        return showModalBottomSheet<String>(
-          context: context,
-          isScrollControlled: true,
-          builder: (context) => SafeArea(
-            child: SizedBox(
-              height: MediaQuery.sizeOf(context).height * .6,
-              child: ListView(
-                children: [
-                  const ListTile(
-                    title: Text('Choose a recording'),
-                    subtitle: Text(
-                      'License unknown. Select only a recording you have permission to download.',
-                    ),
-                  ),
-                  for (final option in options)
-                    ListTile(
-                      title: Text(option.title),
-                      subtitle: Text(
-                        '${option.channel} · ${option.seconds ~/ 60}:${(option.seconds % 60).toString().padLeft(2, '0')}',
-                      ),
-                      onTap: () => Navigator.pop(context, option.id),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
-    if (downloaded == null) return;
-    provenance.remove(track.id);
-    saved[track.id] = downloaded;
-    failedDownloads.remove(track.id);
-    status.remove(track.id);
-    await save();
-  }
-
   Future<void> attachAudioLink(Track track) async {
     final link = await showDialog<String>(
       context: context,
@@ -4205,7 +4158,12 @@ class _LibraryState extends State<Library> {
                     });
                     storePlayback();
                   case 'alternate':
-                    run(() => chooseAlternate(track));
+                    run(() async {
+                      await download(track, chooseRecording: true);
+                      if (failedDownloads.contains(track.id)) {
+                        message = status[track.id] ?? 'Download failed.';
+                      }
+                    });
                   case 'attach':
                     run(() => attachAudio(track));
                   case 'audio-link':
@@ -4239,7 +4197,7 @@ class _LibraryState extends State<Library> {
                     ),
                   ),
                 ],
-                if (!available && supportsDesktopAudioTools)
+                if (!available)
                   PopupMenuItem(
                     value: 'alternate',
                     child: menuAction(

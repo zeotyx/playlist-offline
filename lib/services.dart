@@ -1018,9 +1018,95 @@ class JamendoAudioProvider implements AudioProvider {
   }
 }
 
+/// Audius is queried only after the established Archive and Jamendo sources.
+class AudiusAudioProvider implements AudioProvider {
+  const AudiusAudioProvider(this.apiKey, {this.readJson = getJson});
+  final String apiKey;
+  final ReadProviderJson readJson;
+
+  @override
+  Future<List<Match>> search(Track track, {bool streaming = false}) async {
+    if (apiKey.isEmpty || track.title.trim().isEmpty) return [];
+    final response = await readJson(
+      Uri.https('api.audius.co', '/v1/tracks/search', {
+        'query': '${track.title} ${track.artist}',
+        'app_name': 'Velocear',
+        'api_key': apiKey,
+        'limit': '20',
+      }),
+    );
+    final rows = response['data'];
+    if (rows is! List) return [];
+    final matches = <Match>[];
+    for (final item in rows.whereType<Map>()) {
+      final id = item['id'];
+      final title = item['title'];
+      final user = item['user'];
+      final artist = user is Map ? user['name'] : null;
+      final duration = item['duration'];
+      final downloadable = item['downloadable'] == true;
+      final license = switch (item['license']) {
+        'cc-by' => 'https://creativecommons.org/licenses/by/4.0/',
+        'cc-by-sa' => 'https://creativecommons.org/licenses/by-sa/4.0/',
+        'cc-by-nd' => 'https://creativecommons.org/licenses/by-nd/4.0/',
+        'cc-by-nc' => 'https://creativecommons.org/licenses/by-nc/4.0/',
+        'cc-by-nc-sa' => 'https://creativecommons.org/licenses/by-nc-sa/4.0/',
+        'cc-by-nc-nd' => 'https://creativecommons.org/licenses/by-nc-nd/4.0/',
+        'cc0' => 'https://creativecommons.org/publicdomain/zero/1.0/',
+        _ => null,
+      };
+      if (id is! String ||
+          title is! String ||
+          artist is! String ||
+          duration is! num)
+        continue;
+      if (duration.toInt() <= 0 ||
+          (track.seconds > 0 && (duration.toInt() - track.seconds).abs() > 5))
+        continue;
+      if (!streaming && !downloadable) continue;
+      final audio = Uri.https(
+        'api.audius.co',
+        '/v1/tracks/$id/${streaming ? 'stream' : 'download'}',
+        {'api_key': apiKey},
+      );
+      final provenance = TrackProvenance(
+        provider: 'Audius',
+        id: id,
+        title: title,
+        creator: artist,
+        seconds: duration.toInt(),
+        source: 'https://audius.co/$id',
+        audio: streaming ? null : audio.toString(),
+        retrievedAt: DateTime.now().toUtc(),
+        licenseUrl: license,
+        downloadAllowed: downloadable,
+      );
+      if (streaming || provenance.canDownload) {
+        matches.add(
+          Match(
+            'Audius',
+            title,
+            artist,
+            duration.toInt(),
+            audio,
+            provenance: provenance,
+          ),
+        );
+      }
+    }
+    return matches;
+  }
+}
+
 class Catalogs {
   final String jamendoId;
-  const Catalogs(this.jamendoId, {this.audioProviders, this.transferClient});
+  final String audiusApiKey;
+  const Catalogs(
+    this.jamendoId, {
+    this.audioProviders,
+    this.transferClient,
+    this.audiusApiKey = '',
+  });
   final List<AudioProvider>? audioProviders;
   final http.Client? transferClient;
   List<AudioProvider> get providers =>
@@ -1028,6 +1114,7 @@ class Catalogs {
       [
         const ArchiveAudioProvider(),
         if (jamendoId.isNotEmpty) JamendoAudioProvider(jamendoId),
+        if (audiusApiKey.isNotEmpty) AudiusAudioProvider(audiusApiKey),
       ];
 
   static final _playbackCache =
@@ -1198,6 +1285,7 @@ class Catalogs {
     File Function(String) destination, {
     TransferQueue? transfers,
     Future<Match?> Function(List<Match>)? chooseMatch,
+    bool alwaysChoose = false,
     void Function(int?)? onProgress,
   }) async {
     final errors = <String>[];
@@ -1223,7 +1311,8 @@ class Catalogs {
                 match.provenance?.audio == match.url.toString(),
           ),
     );
-    if (matches.length > 1 ||
+    if ((alwaysChoose && matches.isNotEmpty) ||
+        matches.length > 1 ||
         (matches.length == 1 &&
             matches.single.confidenceFor(track) == MatchConfidence.ambiguous)) {
       final selected = await chooseMatch?.call(matches);
