@@ -28,7 +28,10 @@ if (-not (Test-Path $vswhere)) { throw "Visual Studio's vswhere.exe is unavailab
 $visualStudio = & $vswhere -latest -products "*" -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if ($LASTEXITCODE -ne 0 -or -not $visualStudio) { throw "The Visual C++ build tools were not found." }
 $redistRoot = Join-Path $visualStudio "VC\Redist\MSVC"
-$redistVersion = Get-ChildItem $redistRoot -Directory | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+$redistVersion = Get-ChildItem $redistRoot -Directory |
+  Where-Object { $_.Name -match '^\d+(?:\.\d+){2,3}$' } |
+  Sort-Object { [version]$_.Name } -Descending |
+  Select-Object -First 1
 if (-not $redistVersion) { throw "The Visual C++ redistributable files were not found." }
 $runtime = Get-ChildItem (Join-Path $redistVersion.FullName "x64") -Directory |
   Where-Object Name -Like "Microsoft.VC*.CRT" |
