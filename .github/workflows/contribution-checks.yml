@@ -155,7 +155,9 @@ jobs:
         run: flutter build linux --release
       - name: Build Android APK
         if: matrix.platform == 'android'
-        run: flutter build apk --release
+        run: |
+          install -D tools/gradle-maven-mirror.gradle "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/velocear-maven-mirror.gradle"
+          flutter build apk --release
       - name: Build and verify Windows installer
         if: matrix.platform == 'windows'
         env:

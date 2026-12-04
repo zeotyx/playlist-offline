@@ -113,6 +113,7 @@ jobs:
           SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
           JAMENDO_CLIENT_ID: ${{ vars.JAMENDO_CLIENT_ID }}
         run: |
+          install -D tools/gradle-maven-mirror.gradle "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/velocear-maven-mirror.gradle"
           for attempt in 1 2 3; do
             if flutter build apk --release --dart-define="SPOTIFY_CLIENT_ID=$SPOTIFY_CLIENT_ID" --dart-define="JAMENDO_CLIENT_ID=$JAMENDO_CLIENT_ID"; then
               break
