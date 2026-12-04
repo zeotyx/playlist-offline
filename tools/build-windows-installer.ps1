@@ -58,6 +58,20 @@ Copy-Item $notice (Join-Path $licenses "NSIS-NOTICE.txt") -Force
 Copy-Item (Join-Path $repoRoot "LICENSE") (Join-Path $bundle "LICENSE") -Force
 Copy-Item (Join-Path $repoRoot "THIRD_PARTY_NOTICES.md") (Join-Path $bundle "THIRD_PARTY_NOTICES.md") -Force
 
+# Delete only packaged files, even if the install directory contains other data.
+$manifest = Join-Path $env:RUNNER_TEMP "VelocearUninstall.nsh"
+$uninstallCommands = foreach ($entry in (Get-ChildItem -LiteralPath $bundle -Recurse -File -Force)) {
+  $relativePath = [IO.Path]::GetRelativePath($bundle, $entry.FullName).Replace('$', '$$')
+  'Delete "$INSTDIR\{0}"' -f $relativePath
+}
+$directories = Get-ChildItem -LiteralPath $bundle -Recurse -Directory -Force |
+  Sort-Object { $_.FullName.Length } -Descending
+$uninstallCommands += foreach ($entry in $directories) {
+  $relativePath = [IO.Path]::GetRelativePath($bundle, $entry.FullName).Replace('$', '$$')
+  'RMDir "$INSTDIR\{0}"' -f $relativePath
+}
+Set-Content -LiteralPath $manifest -Value $uninstallCommands -Encoding utf8BOM
+
 function Test-AppStarts([string]$Executable, [string]$WorkingDirectory) {
   $app = Start-Process -FilePath $Executable -WorkingDirectory $WorkingDirectory -PassThru
   try {
@@ -80,7 +94,7 @@ if (-not $compilerPath) {
   $compilerCommand = Get-Command "makensis.exe" -ErrorAction Stop
   $compilerPath = $compilerCommand.Source
 }
-& $compilerPath "/WX" "/V2" "/DAPP_VERSION=$version" "/DBUNDLE_DIR=$bundle" "/DOUTPUT_DIR=$output" "/DREPO_ROOT=$repoRoot" $script
+& $compilerPath "/WX" "/V2" "/DAPP_VERSION=$version" "/DBUNDLE_DIR=$bundle" "/DOUTPUT_DIR=$output" "/DREPO_ROOT=$repoRoot" "/DUNINSTALL_MANIFEST=$manifest" $script
 if ($LASTEXITCODE -ne 0) { throw "NSIS failed to compile the Windows installer (exit $LASTEXITCODE)." }
 
 $installer = Join-Path $output "Velocear-Setup.exe"
@@ -107,6 +121,8 @@ $testDataDirectory = Join-Path $env:LOCALAPPDATA "Velocear"
 $testDataMarker = Join-Path $testDataDirectory "installer-uninstall-preserves-user-data.test"
 New-Item -ItemType Directory -Path $testDataDirectory -Force | Out-Null
 Set-Content -Path $testDataMarker -Value "keep" -NoNewline
+$unrelatedFile = Join-Path $testInstall "unrelated-user-file.test"
+Set-Content -LiteralPath $unrelatedFile -Value "keep" -NoNewline
 $uninstaller = Start-Process -FilePath (Join-Path $testInstall "Uninstall.exe") -ArgumentList "/S" -Wait -PassThru
 if ($uninstaller.ExitCode -ne 0) { throw "Silent uninstaller test failed with exit code $($uninstaller.ExitCode)." }
 foreach ($path in @($menuShortcut, $desktopShortcut, $registryKey, $testDataMarker)) {
@@ -116,7 +132,14 @@ foreach ($path in @($menuShortcut, $desktopShortcut, $registryKey, $testDataMark
   }
   if ($path -ne $testDataMarker) { throw "Uninstall did not remove $path." }
 }
-if (Test-Path $testInstall) { throw "Uninstall did not remove the Velocear install directory." }
+if ((Get-Content -LiteralPath $unrelatedFile -Raw) -ne "keep") {
+  throw "Uninstall changed an unrelated file in the install directory."
+}
+Remove-Item -LiteralPath $unrelatedFile
+if (Get-ChildItem -LiteralPath $testInstall -Force | Select-Object -First 1) {
+  throw "Uninstall left files from the Velocear bundle in the install directory."
+}
+Remove-Item -LiteralPath $testInstall
 Remove-Item -LiteralPath $testDataMarker -Force
 if (-not (Get-ChildItem $testDataDirectory -Force | Select-Object -First 1)) {
   Remove-Item -LiteralPath $testDataDirectory -Force
