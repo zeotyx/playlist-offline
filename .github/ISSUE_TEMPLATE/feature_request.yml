@@ -1,0 +1,27 @@
+name: Feature request
+description: Propose an improvement
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem being solved
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: textarea
+    id: benefit
+    attributes:
+      label: Benefit to Velocear users
+    validations:
+      required: true
+  - type: textarea
+    id: considerations
+    attributes:
+      label: Compatibility or maintenance considerations

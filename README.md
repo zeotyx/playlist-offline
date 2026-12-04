@@ -52,3 +52,9 @@ Banner photo: [Turntable spinning](https://commons.wikimedia.org/wiki/File:Turnt
 ## Velocear downloads
 
 The static download site lives in `website/`. It shows new Velocear releases as soon as the Linux archive, iPhone IPA, and checksums are all published. Tag a release with `velocear-v...` to start the packaging workflow. Preview builds are marked as such on the site.
+
+## Open-source development
+
+Velocear's original application code is offered under [GPL-3.0-only](LICENSE), subject to the separate licenses of bundled tools, packages, fonts, and images described in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). License and corresponding-source questions remain under review.
+
+Contributions are welcome. [Report a bug or suggest a feature](https://github.com/zeotyx/playlist-offline/issues/new/choose), then follow [CONTRIBUTING.md](CONTRIBUTING.md) to submit a pull request. Read [GOVERNANCE.md](GOVERNANCE.md) for official project decisions, [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community expectations, and [SECURITY.md](SECURITY.md) for private vulnerability reporting. Official releases appear on the [repository Releases page](https://github.com/zeotyx/playlist-offline/releases) and are linked from the Velocear website; fork builds should identify themselves as unofficial under [TRADEMARKS.md](TRADEMARKS.md).
