@@ -46,7 +46,7 @@ jobs:
             asset: Velocear.apk
           - runner: windows-2022
             platform: windows
-            asset: Velocear-Windows-x64.zip
+            asset: Velocear-Setup.exe
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -73,46 +73,18 @@ jobs:
           git clone --depth 1 --branch 3.50.0 https://github.com/flutter/flutter.git "$env:RUNNER_TEMP/flutter"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "$env:RUNNER_TEMP/flutter/bin" >> $env:GITHUB_PATH
-      - name: Build and verify Windows ZIP
+      - name: Build and verify Windows installer
         if: matrix.platform == 'windows'
         env:
           SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
           JAMENDO_CLIENT_ID: ${{ vars.JAMENDO_CLIENT_ID }}
         shell: pwsh
         run: |
+          choco install nsis --version=3.13.0 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter build windows --release "--dart-define=SPOTIFY_CLIENT_ID=$env:SPOTIFY_CLIENT_ID" "--dart-define=JAMENDO_CLIENT_ID=$env:JAMENDO_CLIENT_ID"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          $source = 'build/windows/x64/runner/Release'
-          $bundle = Join-Path $env:RUNNER_TEMP 'Velocear'
-          New-Item -ItemType Directory -Path $bundle, 'dist' | Out-Null
-          Copy-Item "$source/*" $bundle -Recurse
-
-          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-          $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $runtime = Get-ChildItem "$visualStudio/VC/Redist/MSVC" -Directory |
-            Where-Object Name -Match '^\d+\.\d+\.\d+$' |
-            Sort-Object { [version]$_.Name } -Descending |
-            ForEach-Object { Get-ChildItem "$($_.FullName)/x64/Microsoft.VC*.CRT" -Directory -ErrorAction SilentlyContinue } |
-            Select-Object -First 1
-          if (-not $runtime) { throw 'Visual C++ runtime DLLs are unavailable.' }
-          Copy-Item "$($runtime.FullName)/*.dll" $bundle
-
-          foreach ($item in @('velocear.exe', 'flutter_windows.dll', 'data/app.so', 'data/flutter_assets', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')) {
-            if (-not (Test-Path (Join-Path $bundle $item))) { throw "Missing $item" }
-          }
-
-          $app = Start-Process -FilePath (Join-Path $bundle 'velocear.exe') -WorkingDirectory $bundle -PassThru
-          try {
-            Start-Sleep -Seconds 8
-            $app.Refresh()
-            if ($app.HasExited) { throw "Velocear exited on startup with code $($app.ExitCode)." }
-            Write-Host "Velocear started. Main window handle: $($app.MainWindowHandle)."
-          } finally {
-            if (-not $app.HasExited) { Stop-Process -Id $app.Id }
-          }
-
-          Compress-Archive -Path $bundle -DestinationPath 'dist/Velocear-Windows-x64.zip'
+          ./tools/build-windows-installer.ps1
       - name: Build Linux bundle
         if: matrix.platform == 'linux'
         env:
@@ -176,7 +148,7 @@ jobs:
         run: |
           python3 tools/release_metadata.py "$RELEASE_TAG" --write-notes build/release-notes.md
           cd dist
-          sha256sum Velocear-linux-x86_64.tar.gz Velocear-Windows-x64.zip Velocear.ipa Velocear.apk > SHA256SUMS.txt
+          sha256sum Velocear-linux-x86_64.tar.gz Velocear-Setup.exe Velocear.ipa Velocear.apk > SHA256SUMS.txt
           release_flags=()
           if [[ "$RELEASE_TAG" == *-* ]]; then release_flags+=(--prerelease); fi
-          gh release create "$RELEASE_TAG" --verify-tag "${release_flags[@]}" --title "Velocear ${RELEASE_TAG#velocear-}" --notes-file ../build/release-notes.md Velocear-linux-x86_64.tar.gz Velocear-Windows-x64.zip Velocear.ipa Velocear.apk SHA256SUMS.txt
+          gh release create "$RELEASE_TAG" --verify-tag "${release_flags[@]}" --title "Velocear ${RELEASE_TAG#velocear-}" --notes-file ../build/release-notes.md Velocear-linux-x86_64.tar.gz Velocear-Setup.exe Velocear.ipa Velocear.apk SHA256SUMS.txt

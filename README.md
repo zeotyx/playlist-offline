@@ -8,6 +8,8 @@ Extract the Linux archive and run `./playlist_offline` from its directory. Keep 
 
 To build from source, install Flutter 3.50 and its Linux desktop prerequisites, then run `flutter pub get` and `flutter build linux --release`.
 
+On Windows, the published installer adds Velocear to the current user's Start Menu and Apps list, creates a desktop shortcut, and can be uninstalled from Windows Settings. Preview installers are currently unsigned, so SmartScreen may identify them as unrecognized until publisher signing and reputation are available.
+
 ## iPhone
 
 The iOS project is included. On a Mac with Flutter 3.50 and Xcode, run `./build-altstore-ipa.sh` from the source directory. Transfer the resulting `build/PlaylistOffline.ipa` to Files on the iPhone and import it in AltStore Classic. The script builds an unsigned device app for AltStore to sign. The iOS build and on-device login need verification on Apple hardware.
