@@ -2,11 +2,35 @@ name: Publish Velocear
 on:
   push:
     tags: ['velocear-v*']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Create the public GitHub release for this tag after all checks pass
+        required: true
+        default: false
+        type: boolean
 permissions:
   contents: read
 
 jobs:
+  checks:
+    name: Required CI checks
+    uses: ./.github/workflows/contribution-checks.yml
+    permissions:
+      contents: read
+
+  validate-release:
+    name: Validate tag, app version, and changelog
+    needs: checks
+    if: startsWith(github.ref, 'refs/tags/velocear-v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Validate release metadata
+        run: python3 tools/release_metadata.py "$GITHUB_REF_NAME"
+
   package:
+    needs: validate-release
     strategy:
       fail-fast: false
       matrix:
@@ -14,7 +38,7 @@ jobs:
           - runner: ubuntu-24.04
             platform: linux
             asset: Velocear-linux-x86_64.tar.gz
-          - runner: macos-26-intel
+          - runner: macos-15
             platform: ios
             asset: Velocear.ipa
           - runner: ubuntu-24.04
@@ -26,13 +50,13 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Install Linux build tools
         if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         if: matrix.platform == 'android'
         with:
           distribution: temurin
@@ -127,18 +151,20 @@ jobs:
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk dist/Velocear.apk
           unzip -tq dist/Velocear.apk
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ${{ matrix.platform }}
           path: dist/${{ matrix.asset }}
           if-no-files-found: error
   release:
     needs: package
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == true
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           path: dist
           merge-multiple: true
@@ -148,6 +174,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
+          python3 tools/release_metadata.py "$RELEASE_TAG" --write-notes build/release-notes.md
           cd dist
           sha256sum Velocear-linux-x86_64.tar.gz Velocear-Windows-x64.zip Velocear.ipa Velocear.apk > SHA256SUMS.txt
-          gh release create "$RELEASE_TAG" --verify-tag --prerelease --title "Velocear ${RELEASE_TAG#velocear-}" --notes "Adds Audius as a fallback after the existing Archive and Jamendo sources for eligible search, streaming, and downloads. Keeps ordinary playback and downloads built in across platforms. Available for Linux, Windows, Android, and iPhone. Android is a debug-signed APK preview; iPhone is an unsigned SideStore preview." Velocear-linux-x86_64.tar.gz Velocear-Windows-x64.zip Velocear.ipa Velocear.apk SHA256SUMS.txt
+          release_flags=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then release_flags+=(--prerelease); fi
+          gh release create "$RELEASE_TAG" --verify-tag "${release_flags[@]}" --title "Velocear ${RELEASE_TAG#velocear-}" --notes-file ../build/release-notes.md Velocear-linux-x86_64.tar.gz Velocear-Windows-x64.zip Velocear.ipa Velocear.apk SHA256SUMS.txt

@@ -1,6 +1,12 @@
 name: Verify Android preview
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Published Velocear release to install in the emulator
+        required: true
+        default: velocear-v1.1.0-beta.12
+        type: string
 permissions:
   contents: read
 jobs:
@@ -12,9 +18,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          gh release download velocear-v1.1.0-beta.1 --pattern Velocear.apk --pattern Velocear.apk.sha256
-          sha256sum -c Velocear.apk.sha256
+          [[ "$RELEASE_TAG" =~ ^velocear-v[0-9][A-Za-z0-9.-]*$ ]]
+          gh release download "$RELEASE_TAG" --pattern Velocear.apk --pattern SHA256SUMS.txt
+          grep '  Velocear.apk$' SHA256SUMS.txt | sha256sum --check -
       - name: Start an Android emulator
         run: |
           set -euo pipefail
@@ -63,7 +71,7 @@ jobs:
           wait "$recorder" || true
           adb pull /sdcard/velocear.mp4 emulator-capture/velocear-android.mp4 || true
           adb shell pidof com.playlistoffline.playlist_offline
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: velocear-emulator
