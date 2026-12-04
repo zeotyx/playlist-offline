@@ -48,6 +48,46 @@ function openInstallPanel(fragment) {
   if (panel?.tagName === 'DETAILS' && panel.closest('#install')) panel.open = true;
 }
 
+function syncReleaseDetails(release) {
+  const version = release.tag_name.replace('velocear-', '');
+  const releaseUrl = `${origin}tag/${encodeURIComponent(release.tag_name)}`;
+  document.querySelector('#comparison-release').textContent = `Features in the published ${version} builds.`;
+  document.querySelectorAll('[data-release-version]').forEach((item) => {
+    item.textContent = version;
+  });
+
+  const upcoming = document.querySelector('#upcoming');
+  upcoming.querySelector('h3').textContent = `New in ${version}`;
+  const summary = (release.body || '')
+      .replace(/```[\s\S]*?```/g, '')
+      .split('\n')
+      .map((line) => line.replace(/^\s*(?:[-*#>]\s*)+/, '').trim())
+      .find((line) => line && !/^download from supported catalogs/i.test(line));
+  if (summary) upcoming.querySelector('p').textContent = summary.slice(0, 280);
+
+  const history = document.querySelector('.release-history');
+  let latest = history.querySelector('[data-latest-release]');
+  if (latest?.dataset.releaseTag !== release.tag_name) {
+    latest = document.createElement('li');
+    latest.dataset.latestRelease = '';
+    latest.dataset.releaseTag = release.tag_name;
+    const heading = document.createElement('h3');
+    const link = document.createElement('a');
+    link.href = releaseUrl;
+    link.textContent = `Velocear ${version}`;
+    heading.append(link);
+    const time = document.createElement('time');
+    time.dateTime = release.published_at.slice(0, 10);
+    time.textContent = new Intl.DateTimeFormat(undefined, {
+      dateStyle: 'long', timeZone: 'UTC',
+    }).format(new Date(release.published_at));
+    const description = document.createElement('p');
+    description.textContent = summary || 'See the release notes for this update.';
+    latest.append(heading, time, description);
+    history.prepend(latest);
+  }
+}
+
 if (device && device !== 'linux') {
   document.getElementById('install-linux').open = false;
   openInstallPanel(`#install-${device}`);
@@ -82,6 +122,7 @@ async function loadRelease() {
   syncDeviceDownload();
   state.textContent = release.tag_name.replace('velocear-', '') + (release.prerelease ? ' · Preview release' : '');
   document.querySelector('#release-notes').href = origin + 'tag/' + encodeURIComponent(release.tag_name);
+  syncReleaseDetails(release);
 }
 // The page already links to a verified release if this check is unavailable.
 loadRelease().catch(() => {});
