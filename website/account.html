@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Account · Velocear</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="account.css?v=8">
+  <script type="module" src="account.js?v=6"></script>
+</head>
+<body class="account-page">
+  <header class="shell mast">
+    <a class="brand" href="/"><img src="icon.svg" alt="" width="34" height="34"> Velocear</a>
+    <nav aria-label="Site"><a href="/#downloads">Download the app</a></nav>
+  </header>
+  <main class="shell account-layout">
+    <figure class="account-player">
+      <img src="/media/now-playing-390.png" width="390" height="844" alt="Velocear’s now-playing screen">
+      <figcaption>Velocear for mobile</figcaption>
+    </figure>
+    <aside id="settings-menu" hidden>
+      <p>Account</p>
+      <nav aria-label="Account settings">
+        <button type="button" data-settings="profile-settings" aria-current="true"><span aria-hidden="true">◉</span> Profile</button>
+        <button type="button" data-settings="security-settings"><span aria-hidden="true">⌁</span> Security</button>
+        <button type="button" data-settings="synced-library"><span aria-hidden="true">▤</span> Synced library</button>
+      </nav>
+      <a href="/privacy">Privacy</a>
+    </aside>
+    <section class="account-panel" aria-labelledby="account-title">
+      <div class="account-heading">
+        <h1 id="account-title">Sign in to Velocear</h1>
+      </div>
+      <form id="account-form" method="post" hidden>
+        <button class="account-secondary" type="button" id="google-sign-in">Continue with Google</button>
+        <div class="account-divider">or use email</div>
+        <div id="signup-profile" hidden>
+          <label>Display name <input name="display_name" maxlength="50" autocomplete="nickname" placeholder="How friends will see you"></label>
+          <div class="signup-photo">
+            <img id="signup-avatar" src="/person.svg" width="64" height="64" alt="Profile photo preview">
+            <div><input id="signup-photo-input" name="signup_photo" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+              <button class="account-secondary" id="choose-signup-avatar" type="button">Add a profile picture</button>
+              <span class="account-note">Optional · JPG, PNG, or WebP</span>
+            </div>
+          </div>
+        </div>
+        <label>Email <input name="email" type="email" autocomplete="email" placeholder="you@example.com" required></label>
+        <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+        <button class="account-primary" id="email-submit" type="submit">Sign in with email</button>
+        <p class="account-create"><button id="email-mode" type="button">Create an account with email</button></p>
+      </form>
+      <p id="account-status" role="status" aria-live="polite">Loading sign-in…</p>
+      <section id="profile-settings" class="settings-view" hidden>
+        <h2>Profile</h2>
+        <form id="profile-form" method="post">
+          <fieldset disabled>
+            <div class="profile-photo">
+              <img id="profile-avatar" src="/person.svg" width="96" height="96" alt="Profile photo preview">
+              <div>
+                <input id="profile-photo-input" name="photo" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+                <button class="account-secondary" id="choose-avatar" type="button">Change photo</button>
+                <button class="account-secondary" id="remove-avatar" type="button">Remove picture</button>
+              </div>
+            </div>
+            <label>Display name <input name="display_name" maxlength="50"></label>
+            <label>Bio <textarea name="bio" maxlength="500" rows="3"></textarea></label>
+            <label>Location <input name="location" maxlength="80"></label>
+            <label>Website <input name="website" type="url" maxlength="250" placeholder="https://"></label>
+            <button type="submit" class="account-primary">Save profile</button>
+          </fieldset>
+          <p id="profile-status" role="status"></p>
+          <p class="account-note">Only you can see these profile details.</p>
+        </form>
+      </section>
+      <section id="security-settings" class="settings-view" hidden>
+        <h2>Security</h2>
+        <button class="account-secondary" id="sign-out" hidden>Sign out</button>
+        <details id="app-password" hidden>
+        <summary>Set a password for app sign-in</summary>
+        <form id="app-password-form" method="post">
+          <label>New password <input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
+          <button class="account-primary" type="submit">Save password</button>
+          <p id="password-status" role="status"></p>
+        </form>
+        </details>
+      </section>
+      <section id="synced-library" class="settings-view" aria-labelledby="sync-title" hidden>
+        <h2 id="sync-title">Synced library</h2>
+        <p id="sync-summary" role="status"></p>
+        <ul id="sync-playlists"></ul>
+        <button class="account-secondary" id="refresh-library" type="button">Refresh library</button>
+      </section>
+      <p class="account-create"><a href="/privacy">Account privacy</a></p>
+    </section>
+  </main>
+</body>
+</html>

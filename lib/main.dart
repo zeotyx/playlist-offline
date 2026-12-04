@@ -20,6 +20,8 @@ import 'beat_grid.dart';
 import 'portable_playlist.dart';
 import 'volume_leveling.dart';
 import 'desktop_track_panel.dart';
+import 'account_sync.dart';
+import 'account_settings.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -134,6 +136,411 @@ typedef SavedPlaylist = ({
 enum LibrarySort { recent, alphabetical, offline }
 
 class _LibraryState extends State<Library> {
+  AccountSync? account;
+  SyncData? accountProfile;
+  ImageProvider? accountPhoto;
+  Timer? accountTimer;
+  bool syncingAccount = false;
+  String accountStatus = '';
+  SyncData? lastSyncedData;
+
+  File get accountIndex => File('${widget.folder.path}/account-sync.json');
+
+  SyncData accountData() {
+    final library = libraryData()
+      ..remove('client')
+      ..remove('jamendo')
+      ..remove('saved');
+    library['bookmarks'] = Map<String, int>.of(bookmarks);
+    library['recentPlaylists'] = List<String>.of(recentPlaylistIds);
+    final playback = playbackData()
+      ..remove('desktopLibraryWidth')
+      ..remove('desktopDetailsWidth')
+      ..remove('desktopLibraryOpen')
+      ..remove('desktopDetailsOpen');
+    playback['recent'] = List<String>.of(recentTrackIds);
+    for (final key in ['liked', 'pinnedPlaylists']) {
+      library[key] = {
+        for (final id in library[key] as List) id as String: true,
+      };
+    }
+    library['tracks'] = {for (final track in tracks) track.id: track.toJson()};
+    return {'library': library, 'playback': playback};
+  }
+
+  void applyAccountData(SyncData data) {
+    final library = Map<String, dynamic>.from(data['library'] as Map);
+    final playback = Map<String, dynamic>.from(data['playback'] as Map);
+    for (final key in ['liked', 'pinnedPlaylists']) {
+      library[key] = (library[key] as Map).keys.toList();
+    }
+    library['tracks'] = (library['tracks'] as Map).values.toList();
+    readLibrary({...libraryData(), ...library});
+    readPlaybackPreferences({...playbackData(), ...playback});
+    if (playing == null) {
+      final catalog = {for (final track in libraryTracks) track.id: track};
+      resumeTrack = catalog[playback['current']];
+      resumePosition = Duration(
+        milliseconds: playback['position'] as int? ?? 0,
+      );
+      playbackQueue = [
+        for (final id in playback['queue'] as List? ?? [])
+          if (catalog[id] case final track?) track,
+      ];
+    }
+    unawaited(
+      player.setVolume(activeGain * playbackVolume).catchError((Object _) {}),
+    );
+    if (selectedPlaylist != null &&
+        !availablePlaylists.containsKey(selectedPlaylist)) {
+      selectedPlaylist = null;
+    }
+  }
+
+  Future<void> syncAccount() async {
+    final session = account;
+    if (session == null || syncingAccount || !mounted) return;
+    syncingAccount = true;
+    try {
+      for (var attempt = 0; attempt < 3; attempt++) {
+        final cloud = await session.read();
+        if (!mounted || account != session) return;
+        final local = accountData();
+        final SyncData remote = cloud?.data ?? {};
+        final SyncData merged;
+        if (cloud == null) {
+          merged = local;
+        } else if (lastSyncedData case final base?) {
+          merged = mergeAccountData(base, local, remote);
+        } else {
+          // On a new device, preserve existing cloud preferences and bring
+          // across collections from the local library.
+          final localLibrary = local['library'] as SyncData;
+          final remoteLibrary = remote['library'] as SyncData;
+          merged = {
+            ...local,
+            ...remote,
+            'library': {
+              ...localLibrary,
+              ...remoteLibrary,
+              for (final key in [
+                'availablePlaylists',
+                'liked',
+                'pinnedPlaylists',
+                'bookmarks',
+                'tracks',
+              ])
+                key: {
+                  ...localLibrary[key] as Map,
+                  ...remoteLibrary[key] as Map? ?? {},
+                },
+            },
+          };
+        }
+        if (!sameSyncValue(merged, remote) &&
+            !await session.write(cloud, merged))
+          continue;
+        if (!mounted || account != session) return;
+        final current = accountData();
+        final next = mergeAccountData(local, current, merged);
+        // Persist the account binding before applying any cloud data. A
+        // different account must never inherit these records on this device.
+        if (!accountIndex.existsSync()) storeAccountIndex(session, null);
+        if (!sameSyncValue(next, current)) {
+          setState(() => applyAccountData(next));
+          await save();
+          storePlayback();
+        }
+        if (!sameSyncValue(lastSyncedData, merged)) {
+          storeAccountIndex(session, merged);
+          lastSyncedData = merged;
+        }
+        accountStatus = 'Library and preferences synced';
+        try {
+          final profile = await session.readProfile();
+          if (mounted &&
+              account == session &&
+              !sameSyncValue(accountProfile, profile)) {
+            final avatar = profile?['avatar'];
+            final photo =
+                avatar is String && avatar.startsWith('data:image/jpeg;base64,')
+                ? MemoryImage(base64Decode(avatar.substring(23)))
+                : null;
+            setState(() {
+              accountProfile = profile;
+              accountPhoto = photo;
+            });
+          }
+        } catch (_) {
+          // Profile availability does not affect library sync.
+        }
+        return;
+      }
+      accountStatus =
+          'Another device updated the library. Sync will retry shortly.';
+    } catch (error) {
+      accountStatus = 'Sync paused: ${accountError(error)}';
+    } finally {
+      syncingAccount = false;
+    }
+  }
+
+  String accountError(Object error) => error is StateError
+      ? error.message
+      : 'Could not reach the account service. Please try again.';
+
+  void storeAccountIndex(AccountSync session, SyncData? data) {
+    final temporary = File('${accountIndex.path}.tmp');
+    temporary.writeAsStringSync(
+      jsonEncode({'owner': session.userId, 'data': data}),
+      flush: true,
+    );
+    temporary.renameSync(accountIndex.path);
+  }
+
+  Widget profileAvatar({double radius = 24}) => CircleAvatar(
+    radius: radius,
+    backgroundColor: const Color(0xff292c2e),
+    foregroundColor: const Color(0xff999ea1),
+    foregroundImage: accountPhoto,
+    child: Icon(Icons.person, size: radius * 1.2),
+  );
+
+  String get accountName {
+    final name = accountProfile?['display_name'] as String?;
+    return name != null && name.trim().isNotEmpty ? name : 'Velocear account';
+  }
+
+  Future<void> showAccount() async {
+    final email = TextEditingController();
+    final password = TextEditingController();
+    final displayName = TextEditingController();
+    final form = GlobalKey<FormState>();
+    var pending = false;
+    var feedback = accountStatus;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (_, refresh) {
+          Future<void> submit({required bool create}) async {
+            if (create && displayName.text.trim().isEmpty) {
+              refresh(
+                () => feedback = 'Choose a display name for your account.',
+              );
+              return;
+            }
+            if (pending || !form.currentState!.validate()) return;
+            refresh(() {
+              pending = true;
+              feedback = '';
+            });
+            final session = AccountSync();
+            try {
+              final signedIn = await session.authenticate(
+                email.text.trim(),
+                password.text,
+                create: create,
+                displayName: create ? displayName.text : null,
+              );
+              if (!mounted || !dialogContext.mounted) return;
+              if (!signedIn) {
+                feedback = 'Confirm your email, then sign in here.';
+                return;
+              }
+              final history = accountIndex.existsSync()
+                  ? jsonDecode(accountIndex.readAsStringSync()) as SyncData
+                  : null;
+              if (history != null && history['owner'] != session.userId) {
+                feedback = 'This local library is linked to another account. Use a separate device profile for this account.';
+                return;
+              }
+              account = session;
+              lastSyncedData = history?['data'] as SyncData?;
+              password.clear();
+              final existingProfile = await session.readProfile();
+              final profileName =
+                  (session.userMetadata['display_name'] as String? ?? '')
+                      .trim();
+              if (existingProfile == null && profileName.isNotEmpty) {
+                await session.saveProfile({
+                  'display_name': profileName.length > 50
+                      ? profileName.substring(0, 50)
+                      : profileName,
+                  'bio': '',
+                  'location': '',
+                  'website': '',
+                  'discoverable': false,
+                });
+              }
+              await syncAccount();
+              if (mounted && account == session) {
+                accountTimer?.cancel();
+                accountTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+                  unawaited(syncAccount());
+                });
+              }
+              feedback = accountStatus;
+            } catch (error) {
+              feedback = accountError(error);
+            } finally {
+              if (account != session) session.close();
+              if (dialogContext.mounted) refresh(() => pending = false);
+            }
+          }
+
+          final signedIn = account != null;
+          return AlertDialog(
+            title: Row(
+              children: [
+                profileAvatar(),
+                const SizedBox(width: 12),
+                Expanded(child: Text(accountName)),
+              ],
+            ),
+            content: SizedBox(
+              width: 380,
+              child: SingleChildScrollView(
+                child: Form(
+                  key: form,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        signedIn ? account!.email ?? 'Signed in' : 'Sign in to sync this device’s library, preferences and recent plays. Audio files stay on this device.',
+                      ),
+                      if (!signedIn) ...[
+                        const SizedBox(height: 16),
+                        TextFormField(
+                          controller: displayName,
+                          maxLength: 50,
+                          textCapitalization: TextCapitalization.words,
+                          autofillHints: const [AutofillHints.nickname],
+                          decoration: const InputDecoration(
+                            labelText: 'Display name',
+                          ),
+                        ),
+                        TextFormField(
+                          controller: email,
+                          keyboardType: TextInputType.emailAddress,
+                          autofillHints: const [AutofillHints.email],
+                          decoration: const InputDecoration(labelText: 'Email'),
+                          validator: (value) => value?.contains('@') == true
+                              ? null
+                              : 'Enter an email address',
+                        ),
+                        TextFormField(
+                          controller: password,
+                          obscureText: true,
+                          autofillHints: const [AutofillHints.password],
+                          decoration: const InputDecoration(
+                            labelText: 'Password',
+                          ),
+                          validator: (value) => value?.isNotEmpty == true
+                              ? null
+                              : 'Enter a password',
+                          onFieldSubmitted: (_) => submit(create: false),
+                        ),
+                      ],
+                      if (pending) const LinearProgressIndicator(),
+                      if (feedback.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 16),
+                          child: Text(feedback),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: pending ? null : () => Navigator.pop(dialogContext),
+                child: const Text('Close'),
+              ),
+              if (!signedIn) ...[
+                TextButton(
+                  onPressed: pending ? null : () => submit(create: true),
+                  child: const Text('Create account'),
+                ),
+                FilledButton(
+                  onPressed: pending ? null : () => submit(create: false),
+                  child: const Text('Sign in'),
+                ),
+              ] else ...[
+                TextButton(
+                  onPressed: pending
+                      ? null
+                      : () => launchUrl(
+                          Uri.parse('https://velocear.pages.dev/account'),
+                          mode: LaunchMode.externalApplication,
+                        ),
+                  child: const Text('Change photo on web'),
+                ),
+                TextButton(
+                  onPressed: pending
+                      ? null
+                      : () async {
+                          final session = account!;
+                          final saved = await showDialog<bool>(
+                            context: context,
+                            builder: (_) => EditAccountProfile(session),
+                          );
+                          if (saved == true && account == session)
+                            await syncAccount();
+                          if (dialogContext.mounted) refresh(() {});
+                        },
+                  child: const Text('Edit profile'),
+                ),
+                TextButton(
+                  onPressed: pending
+                      ? null
+                      : () => showDialog<void>(
+                          context: context,
+                          builder: (_) => AccountFriends(account!),
+                        ),
+                  child: const Text('Friends'),
+                ),
+                TextButton(
+                  onPressed: pending || syncingAccount
+                      ? null
+                      : () {
+                          accountTimer?.cancel();
+                          account?.close();
+                          refresh(() {
+                            account = null;
+                            accountProfile = null;
+                            accountPhoto = null;
+                            feedback = '';
+                          });
+                        },
+                  child: const Text('Sign out'),
+                ),
+                FilledButton(
+                  onPressed: pending
+                      ? null
+                      : () async {
+                          refresh(() => pending = true);
+                          await syncAccount();
+                          if (dialogContext.mounted)
+                            refresh(() {
+                              pending = false;
+                              feedback = accountStatus;
+                            });
+                        },
+                  child: const Text('Sync now'),
+                ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+    email.dispose();
+    password.dispose();
+    displayName.dispose();
+  }
+
   AudioPlayer player = AudioPlayer();
   AudioPlayer? fadePlayer;
   String? preloadedId;
@@ -466,59 +873,66 @@ class _LibraryState extends State<Library> {
         restorePlayback();
         return;
       }
-      final data = jsonDecode(index.readAsStringSync());
-      title = data['title'];
-      palette = AppPalette.values.firstWhere(
-        (choice) => choice.name == data['theme'],
-        orElse: () => AppPalette.graphite,
-      );
-      searchSource = PlaylistSource.values.firstWhere(
-        (source) => source.name == data['searchSource'],
-        orElse: () => PlaylistSource.deezer,
-      );
-      if (spotifyClientId.isEmpty)
-        client.text = data['client'] as String? ?? '';
-      if (jamendoClientId.isEmpty)
-        jamendo.text = data['jamendo'] as String? ?? '';
-      liked.addAll((data['liked'] as List? ?? []).whereType<String>());
-      recentPlaylistIds.addAll(
-        (data['recentPlaylists'] as List? ?? []).whereType<String>(),
-      );
-      pinnedPlaylists.addAll(
-        (data['pinnedPlaylists'] as List? ?? []).whereType<String>(),
-      );
-      bookmarks.addAll(Map<String, int>.from(data['bookmarks'] as Map? ?? {}));
-      lyricScale = (data['lyricScale'] as num? ?? 1).toDouble().clamp(.8, 1.5);
-      lyricOffset = (data['lyricOffset'] as int? ?? 0).clamp(-3000, 3000);
-      followLyrics = data['followLyrics'] != false;
-      saved.addAll(Map<String, String>.from(data['saved']));
-      tracks.addAll(
-        (data['tracks'] as List).map((item) => Track.fromJson(item)),
-      );
-      final playlists = data['availablePlaylists'] as Map<String, dynamic>?;
-      if (playlists != null) {
-        for (final entry in playlists.entries) {
-          availablePlaylists[entry.key] = (
-            name: entry.value['name'] as String,
-            artwork: entry.value['artwork'] as String?,
-            url: entry.value['url'] as String?,
-            tracks: (entry.value['tracks'] as List)
-                .map((item) => Track.fromJson(item))
-                .toList(),
-          );
-        }
-      } else if (tracks.isNotEmpty && title != 'Offline library') {
-        availablePlaylists['previous'] = (
-          name: title,
-          tracks: List.of(tracks),
-          artwork: null,
-          url: null,
-        );
-      }
+      readLibrary(jsonDecode(index.readAsStringSync()));
     } catch (_) {
       message = 'Could not read the saved library.';
     }
     restorePlayback();
+  }
+
+  void readLibrary(SyncData data) {
+    liked.clear();
+    recentPlaylistIds.clear();
+    pinnedPlaylists.clear();
+    bookmarks.clear();
+    saved.clear();
+    tracks.clear();
+    availablePlaylists.clear();
+    title = data['title'];
+    palette = AppPalette.values.firstWhere(
+      (choice) => choice.name == data['theme'],
+      orElse: () => AppPalette.graphite,
+    );
+    searchSource = PlaylistSource.values.firstWhere(
+      (source) => source.name == data['searchSource'],
+      orElse: () => PlaylistSource.deezer,
+    );
+    if (spotifyClientId.isEmpty) client.text = data['client'] as String? ?? '';
+    if (jamendoClientId.isEmpty)
+      jamendo.text = data['jamendo'] as String? ?? '';
+    liked.addAll((data['liked'] as List? ?? []).whereType<String>());
+    recentPlaylistIds.addAll(
+      (data['recentPlaylists'] as List? ?? []).whereType<String>(),
+    );
+    pinnedPlaylists.addAll(
+      (data['pinnedPlaylists'] as List? ?? []).whereType<String>(),
+    );
+    bookmarks.addAll(Map<String, int>.from(data['bookmarks'] as Map? ?? {}));
+    lyricScale = (data['lyricScale'] as num? ?? 1).toDouble().clamp(.8, 1.5);
+    lyricOffset = (data['lyricOffset'] as int? ?? 0).clamp(-3000, 3000);
+    followLyrics = data['followLyrics'] != false;
+    saved.addAll(Map<String, String>.from(data['saved']));
+    tracks.addAll((data['tracks'] as List).map((item) => Track.fromJson(item)));
+    final playlists = data['availablePlaylists'] as Map<String, dynamic>?;
+    if (playlists != null) {
+      for (final entry in playlists.entries) {
+        availablePlaylists[entry.key] = (
+          name: entry.value['name'] as String,
+          artwork: entry.value['artwork'] as String?,
+          url: entry.value['url'] as String?,
+          tracks: (entry.value['tracks'] as List)
+              .map((item) => Track.fromJson(item))
+              .toList(),
+        );
+      }
+    } else if (tracks.isNotEmpty && title != 'Offline library') {
+      availablePlaylists['previous'] = (
+        name: title,
+        tracks: List.of(tracks),
+        artwork: null,
+        url: null,
+      );
+    }
   }
 
   Future<void> pendingSave = Future<void>.value();
@@ -529,38 +943,35 @@ class _LibraryState extends State<Library> {
     return write;
   }
 
+  SyncData libraryData() => {
+    'title': title,
+    'theme': palette.name,
+    'searchSource': searchSource.name,
+    'client': client.text.trim(),
+    'jamendo': jamendo.text.trim(),
+    'tracks': tracks.map((track) => track.toJson()).toList(),
+    'saved': saved,
+    'liked': liked.toList(),
+    'pinnedPlaylists': pinnedPlaylists.toList(),
+    'recentPlaylists': recentPlaylistIds,
+    'bookmarks': bookmarks,
+    'lyricScale': lyricScale,
+    'lyricOffset': lyricOffset,
+    'followLyrics': followLyrics,
+    'availablePlaylists': {
+      for (final entry in availablePlaylists.entries)
+        entry.key: {
+          'name': entry.value.name,
+          'artwork': entry.value.artwork,
+          'url': entry.value.url,
+          'tracks': entry.value.tracks.map((track) => track.toJson()).toList(),
+        },
+    },
+  };
+
   Future<void> writeLibrary() async {
     final temporary = File('${index.path}.tmp');
-    await temporary.writeAsString(
-      jsonEncode({
-        'title': title,
-        'theme': palette.name,
-        'searchSource': searchSource.name,
-        'client': client.text.trim(),
-        'jamendo': jamendo.text.trim(),
-        'tracks': tracks.map((track) => track.toJson()).toList(),
-        'saved': saved,
-        'liked': liked.toList(),
-        'pinnedPlaylists': pinnedPlaylists.toList(),
-        'recentPlaylists': recentPlaylistIds,
-        'bookmarks': bookmarks,
-        'lyricScale': lyricScale,
-        'lyricOffset': lyricOffset,
-        'followLyrics': followLyrics,
-        'availablePlaylists': {
-          for (final entry in availablePlaylists.entries)
-            entry.key: {
-              'name': entry.value.name,
-              'artwork': entry.value.artwork,
-              'url': entry.value.url,
-              'tracks': entry.value.tracks
-                  .map((track) => track.toJson())
-                  .toList(),
-            },
-        },
-      }),
-      flush: true,
-    );
+    await temporary.writeAsString(jsonEncode(libraryData()), flush: true);
     await temporary.rename(index.path);
   }
 
@@ -788,74 +1199,77 @@ class _LibraryState extends State<Library> {
     try {
       if (!playbackIndex.existsSync()) return;
       final data = jsonDecode(playbackIndex.readAsStringSync());
-      final catalog = {for (final item in offlineTracks) item.id: item};
+      final catalog = {for (final item in libraryTracks) item.id: item};
       resumeTrack = catalog[data['current']];
       resumePosition = Duration(milliseconds: data['position'] as int? ?? 0);
-      recentTrackIds.addAll(
-        (data['recent'] as List? ?? []).whereType<String>(),
-      );
       playbackQueue = [
         for (final id in (data['queue'] as List? ?? []))
           if (catalog[id] case final item?) item,
       ];
-      crossfadeSeconds = (data['crossfade'] as int? ?? 0).clamp(0, 10);
-      offlineAutoplay = data['autoplay'] == true;
-      beatMix = data['beatMix'] == true;
-      mixingQueue = data['mixingQueue'] == true;
-      mixedPlaylistId = data['mixedPlaylistId'] as String?;
-      desktopLibraryOpen = data['desktopLibraryOpen'] != false;
-      desktopDetails = data['desktopDetailsOpen'] != false;
-      desktopLibraryWidth = (data['desktopLibraryWidth'] as num? ?? 256)
-          .toDouble()
-          .clamp(196, 440);
-      desktopDetailsWidth = (data['desktopDetailsWidth'] as num? ?? 308)
-          .toDouble()
-          .clamp(200, 520);
-      librarySort = LibrarySort.values.firstWhere(
-        (sort) => sort.name == data['librarySort'],
-        orElse: () => LibrarySort.recent,
-      );
-      playbackVolume = (data['volume'] as num? ?? 1).toDouble().clamp(0, 1);
-      volumeLeveling = data['volumeLeveling'] == true;
-      shuffle = ShuffleStyle.values.firstWhere(
-        (mode) => mode.name == data['shuffle'],
-        orElse: () => ShuffleStyle.off,
-      );
-      repeat = RepeatStyle.values.firstWhere(
-        (mode) => mode.name == data['repeat'],
-        orElse: () => RepeatStyle.off,
-      );
+      readPlaybackPreferences(data);
     } catch (_) {
       // Playback history is independent of the library.
     }
   }
 
+  void readPlaybackPreferences(SyncData data) {
+    recentTrackIds
+      ..clear()
+      ..addAll((data['recent'] as List? ?? []).whereType<String>().take(100));
+    crossfadeSeconds = (data['crossfade'] as int? ?? 0).clamp(0, 10);
+    offlineAutoplay = data['autoplay'] == true;
+    beatMix = data['beatMix'] == true;
+    mixingQueue = data['mixingQueue'] == true;
+    mixedPlaylistId = data['mixedPlaylistId'] as String?;
+    desktopLibraryOpen = data['desktopLibraryOpen'] != false;
+    desktopDetails = data['desktopDetailsOpen'] != false;
+    desktopLibraryWidth = (data['desktopLibraryWidth'] as num? ?? 256)
+        .toDouble()
+        .clamp(196, 440);
+    desktopDetailsWidth = (data['desktopDetailsWidth'] as num? ?? 308)
+        .toDouble()
+        .clamp(200, 520);
+    librarySort = LibrarySort.values.firstWhere(
+      (sort) => sort.name == data['librarySort'],
+      orElse: () => LibrarySort.recent,
+    );
+    playbackVolume = (data['volume'] as num? ?? 1).toDouble().clamp(0, 1);
+    volumeLeveling = data['volumeLeveling'] == true;
+    shuffle = ShuffleStyle.values.firstWhere(
+      (mode) => mode.name == data['shuffle'],
+      orElse: () => ShuffleStyle.off,
+    );
+    repeat = RepeatStyle.values.firstWhere(
+      (mode) => mode.name == data['repeat'],
+      orElse: () => RepeatStyle.off,
+    );
+  }
+
+  SyncData playbackData() => {
+    'current': (playing ?? resumeTrack)?.id,
+    'position': (playing == null ? resumePosition : position).inMilliseconds,
+    'queue': playbackQueue.map((track) => track.id).toList(),
+    'recent': recentTrackIds,
+    'crossfade': crossfadeSeconds,
+    'autoplay': offlineAutoplay,
+    'beatMix': beatMix,
+    'mixingQueue': mixingQueue,
+    'mixedPlaylistId': mixedPlaylistId,
+    'desktopLibraryOpen': desktopLibraryOpen,
+    'desktopDetailsOpen': desktopDetails,
+    'desktopLibraryWidth': desktopLibraryWidth,
+    'desktopDetailsWidth': desktopDetailsWidth,
+    'librarySort': librarySort.name,
+    'volume': playbackVolume,
+    'volumeLeveling': volumeLeveling,
+    'shuffle': shuffle.name,
+    'repeat': repeat.name,
+  };
+
   void storePlayback() {
     try {
       final temp = File('${playbackIndex.path}.tmp');
-      temp.writeAsStringSync(
-        jsonEncode({
-          'current': (playing ?? resumeTrack)?.id,
-          'position':
-              (playing == null ? resumePosition : position).inMilliseconds,
-          'queue': playbackQueue.map((track) => track.id).toList(),
-          'recent': recentTrackIds,
-          'crossfade': crossfadeSeconds,
-          'autoplay': offlineAutoplay,
-          'beatMix': beatMix,
-          'mixingQueue': mixingQueue,
-          'mixedPlaylistId': mixedPlaylistId,
-          'desktopLibraryOpen': desktopLibraryOpen,
-          'desktopDetailsOpen': desktopDetails,
-          'desktopLibraryWidth': desktopLibraryWidth,
-          'desktopDetailsWidth': desktopDetailsWidth,
-          'librarySort': librarySort.name,
-          'volume': playbackVolume,
-          'volumeLeveling': volumeLeveling,
-          'shuffle': shuffle.name,
-          'repeat': repeat.name,
-        }),
-      );
+      temp.writeAsStringSync(jsonEncode(playbackData()));
       temp.renameSync(playbackIndex.path);
     } catch (_) {
       // Playback remains available if the snapshot cannot be written.
@@ -1277,6 +1691,8 @@ class _LibraryState extends State<Library> {
 
   @override
   void dispose() {
+    accountTimer?.cancel();
+    account?.close();
     playlistImportTimer?.cancel();
     clearSleepTimer();
     storePlayback();
@@ -1450,6 +1866,7 @@ class _LibraryState extends State<Library> {
       isScrollControlled: true,
       showDragHandle: true,
       backgroundColor: palette.panel,
+      constraints: const BoxConstraints(maxWidth: 620),
       builder: (sheetContext) => SafeArea(
         child: SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(
@@ -1467,6 +1884,19 @@ class _LibraryState extends State<Library> {
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
               const SizedBox(height: 18),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: profileAvatar(),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                title: Text(accountName),
+                subtitle: Text(
+                  account?.email ?? 'Sign in to sync this library',
+                ),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  unawaited(showAccount());
+                },
+              ),
               DropdownButtonFormField<AppPalette>(
                 initialValue: palette,
                 decoration: const InputDecoration(labelText: 'Theme'),

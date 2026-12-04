@@ -7,6 +7,14 @@
 :root{--bg:#14101a;--panel:#211a29;--line:#3d3049;--dim:#cec1d8;--mint:#e1c2ff}
 body{background:radial-gradient(ellipse at 50% 4%,#392356 0,transparent 36rem),var(--bg)}
 .mast{border-color:#ffffff20}.mast nav{align-items:center}.nav-download{padding:9px 14px;border:1px solid #ffffff55;border-radius:999px;color:var(--text)}
+.mast nav .nav-account{display:inline-flex;width:38px;height:38px;align-items:center;justify-content:center;border:1px solid #ffffff35;border-radius:50%;color:var(--text);transition:background-color 160ms ease,border-color 160ms ease}
+.mast nav .nav-account:hover{background:#ffffff12;border-color:#ffffff75}
+.nav-account svg{width:21px;height:21px;stroke:currentColor;stroke-width:1.7}
+.mast nav .nav-releases{display:inline-flex;width:38px;height:38px;align-items:center;justify-content:center;border:1px solid #ffffff35;border-radius:50%;color:var(--text);transition:background-color 160ms ease,border-color 160ms ease}
+.mast nav .nav-releases:hover{background:#ffffff12;border-color:#ffffff75}
+.nav-releases svg{width:19px;height:19px;stroke:currentColor;stroke-width:1.7}
+.mast nav .nav-releases:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
+.mast nav .nav-account:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
 .hero{display:block;text-align:center;padding:clamp(58px,9vw,115px) 0 55px}
 .hero h1{font-size:clamp(3.35rem,11vw,8.2rem);line-height:.9;letter-spacing:-.079em}
 .hero .intro{max-width:510px;margin:25px auto}.hero .eyebrow{color:#e1c2ff}
