@@ -88,6 +88,27 @@ function syncReleaseDetails(release) {
   }
 }
 
+function releaseVersion(tag) {
+  const match = tag.match(/^velocear-v(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/);
+  if (!match) return null;
+  return [
+    Number(match[1]), Number(match[2]), Number(match[3]),
+    match[4] === undefined ? 1 : 0,
+    match[4] === undefined ? 0 : Number(match[4]),
+  ];
+}
+
+function compareReleaseVersions(left, right) {
+  const a = releaseVersion(left);
+  const b = releaseVersion(right);
+  if (!a) return b ? 1 : 0;
+  if (!b) return -1;
+  for (let index = 0; index < a.length; index += 1) {
+    if (a[index] !== b[index]) return b[index] - a[index];
+  }
+  return 0;
+}
+
 if (device && device !== 'linux') {
   document.getElementById('install-linux').open = false;
   openInstallPanel(`#install-${device}`);
@@ -105,12 +126,12 @@ async function loadRelease() {
   const response = await fetch(`https://api.github.com/repos/zeotyx/playlist-offline/releases?per_page=20&refresh=${revalidate}`, {cache: 'no-store'});
   if (!response.ok) throw new Error('Release lookup failed');
   const releases = await response.json();
-  const release = releases.find((item) =>
+  const release = releases.filter((item) =>
     !item.draft && /^velocear-v[\w.-]+$/.test(item.tag_name) &&
     assets.every(([, name]) => item.assets.some((asset) =>
       asset.name === name && asset.browser_download_url.startsWith(origin + 'download/')
     ))
-  );
+  ).sort((left, right) => compareReleaseVersions(left.tag_name, right.tag_name))[0];
   if (!release) return;
   for (const [id, name, label] of assets) {
     const asset = release.assets.find((entry) => entry.name === name);
