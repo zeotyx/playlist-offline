@@ -1,7 +1,7 @@
 const state = document.querySelector('#release-state');
 const assets = [
   ['linux-download', 'Velocear-linux-x86_64.tar.gz', 'Download for Linux ↓'],
-  ['windows-download', 'Velocear-Windows-x64.zip', 'Download for Windows ↓'],
+  ['windows-download', 'Velocear-Setup.exe', 'Download Windows installer ↓'],
   ['android-download', 'Velocear.apk', 'Download Android APK ↓'],
   ['ios-download', 'Velocear.ipa', 'Download iPhone IPA ↓'],
   ['checksums', 'SHA256SUMS.txt'],
@@ -10,7 +10,7 @@ const origin = 'https://github.com/zeotyx/playlist-offline/releases/';
 const bytes = (size) => `${(size / 1048576).toFixed(1)} MB`;
 const platforms = {
   linux: {label: 'Download for Linux', install: 'Linux install steps'},
-  windows: {label: 'Download for Windows', install: 'Windows install steps'},
+  windows: {label: 'Download Windows installer', install: 'Windows install steps'},
   android: {label: 'Download Android APK', install: 'Android install steps'},
   ios: {label: 'Download iPhone IPA', install: 'iPhone install steps'},
 };

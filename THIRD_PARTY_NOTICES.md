@@ -12,6 +12,7 @@ Velocear's GPL-3.0-only declaration covers original application code only. Third
 | DM Sans font | Version not recorded; [DM Sans](https://github.com/googlefonts/dm-fonts) | Bundled in `assets/fonts/` | SIL Open Font License; `assets/fonts/OFL.txt` is preserved. |
 | Banner photo | Version not applicable; [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Turntable_spinning.jpg) | Bundled image | CC BY 3.0, credited in README. Verify that shipped image matches cited source and attribution requirements. |
 | Design review attribution | [unslop](https://heydamir.design/unslop) | Attribution in README | CC BY 4.0 attribution preserved; verify any copied design assets or source separately. |
+| NSIS installer runtime | NSIS 3.13; [NSIS](https://nsis.sourceforge.io/) | Compiled into the Windows setup executable; notice is also installed under `licenses/NSIS-NOTICE.txt` | zlib/libpng license. Velocear's NSIS script selects the zlib compressor, not bzip2 or LZMA. |
 
 The packaging script records binary and source URLs in `audio-tools/licenses/Sources.txt`. Those URLs alone may not satisfy corresponding-source obligations. Before declaring releases compliant, inspect every distributed archive, its license files, source/build availability, package/plugin notices, and any externally sourced artwork or code. Files whose authorship cannot be established should not be assumed to be relicensable.
 

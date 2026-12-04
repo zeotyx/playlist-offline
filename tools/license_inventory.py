@@ -16,6 +16,7 @@ REQUIRED_PROJECT_NOTICES = (
     Path("THIRD_PARTY_NOTICES.md"),
     Path("assets/fonts/OFL.txt"),
     Path("packaging/bundle-audio-tools.py"),
+    Path("packaging/windows/NSIS-NOTICE.txt"),
     Path("docs/release-license-audit.md"),
 )
 
@@ -98,8 +99,9 @@ def make_report(deps_path: Path, package_config_path: Path, repo_root: Path) -> 
         "| yt-dlp | Optional Linux and Windows tool download; pins in `lib/tool_manager.dart` | Bundler retrieves `LICENSE` and `THIRD_PARTY_LICENSES.txt` | Bundled component/source review remains open |",
         "| Deno | Optional Linux and Windows tool download; pins in `lib/tool_manager.dart` | Bundler retrieves upstream `LICENSE.md` | Third-party notice/source review remains open |",
         "| Flutter engine and native plugins | Generated in platform releases | Flutter-generated `NOTICES.Z`; `THIRD_PARTY_NOTICES.md` | Inspect each release archive and platform-native notices |",
+        "| NSIS | 3.13 installer compiler | Windows setup executable | zlib/libpng licensed installer runtime; compression uses zlib mode | Preserve the NSIS notice with the Windows installer and verify the exact generated artifact |",
         "",
-        "The current release workflow does not call `packaging/bundle-audio-tools.py`; its Linux, Windows, Android, and iPhone archives are core builds. Desktop tools can still be downloaded by the app at runtime.",
+        "The current release workflow does not call `packaging/bundle-audio-tools.py`; the Linux archive, Windows installer, Android APK, and iPhone IPA are core app builds. Desktop tools can still be downloaded by the app at runtime.",
         "See [`docs/release-license-audit.md`](../docs/release-license-audit.md) for known open review items.",
         "",
         "## Inventory warnings",
