@@ -14,6 +14,8 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'provenance.dart';
+import 'library_store.dart';
 import 'services.dart';
 import 'playback_preferences.dart';
 import 'media_controls.dart';
@@ -548,7 +550,6 @@ class _LibraryState extends State<Library> {
   AudioPlayer player = AudioPlayer();
   AudioPlayer? fadePlayer;
   String? preloadedId;
-  final Map<String, File> recentAudioCache = {};
   StreamSubscription<Duration>? positionUpdates;
   StreamSubscription<Duration>? durationUpdates;
   StreamSubscription<PlayerState>? mediaStateUpdates;
@@ -826,7 +827,46 @@ class _LibraryState extends State<Library> {
   SoundCloud get soundCloud => SoundCloud(soundCloudToken.text.trim());
   List<Playlist> playlists = [];
   final tracks = <Track>[];
+  final catalogSelectionQueue = TransferQueue(1);
+
+  Future<Match?> chooseCatalogMatch(List<Match> matches, TransferQueue? batch) {
+    return catalogSelectionQueue.run(() async {
+      if (!mounted || batch?.cancelled == true) return null;
+      return showModalBottomSheet<Match>(
+        context: context,
+        builder: (context) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              const ListTile(
+                title: Text('Choose a catalog recording'),
+                subtitle: Text(
+                  'These recordings match the title, artist and duration.',
+                ),
+              ),
+              for (final match in matches)
+                ListTile(
+                  title: Text('${match.title} · ${match.artist}'),
+                  subtitle: Text(
+                    [
+                      match.provider,
+                      match.provenance?.licenseName,
+                      match.provenance?.fileName ?? match.provenance?.album,
+                      match.provenance?.source,
+                    ].whereType<String>().join(' · '),
+                  ),
+                  onTap: () => Navigator.pop(context, match),
+                ),
+            ],
+          ),
+        ),
+      );
+    });
+  }
+
   final saved = <String, String>{};
+  final provenance = <String, TrackProvenance>{};
+  TrackProvenance? playingProvenance, preloadedProvenance;
   final status = <String, String>{};
   String title = 'Offline library';
   String message = '';
@@ -838,6 +878,7 @@ class _LibraryState extends State<Library> {
   TransferQueue? activeTransfers;
   StreamSubscription<void>? completion;
   bool busy = false;
+  bool libraryRecoveryBlocked = false;
   int section = 0;
   int libraryTab = 0;
   String? albumSelection;
@@ -881,16 +922,18 @@ class _LibraryState extends State<Library> {
     media?.onNext = () => playSafely(() => skipTrack(1));
     media?.onPrevious = () => playSafely(() => skipTrack(-1));
     media?.onSeek = (target) => playSafely(() => seekTrack(target));
-    try {
-      if (!index.existsSync()) {
-        restorePlayback();
-        return;
-      }
-      readLibrary(jsonDecode(index.readAsStringSync()));
-    } catch (_) {
-      message = 'Could not read the saved library.';
-    }
+    _restoreLibrary();
     restorePlayback();
+  }
+
+  void _restoreLibrary() {
+    try {
+      final restored = LibraryStore(index).readSync();
+      if (restored != null) readLibrary(restored);
+    } on Object {
+      libraryRecoveryBlocked = true;
+      message = 'Your saved library and its recovery copy could not be read. They have been kept unchanged. Velocear is in recovery-safe mode; library changes and downloads are paused to protect your data.';
+    }
   }
 
   void readLibrary(SyncData data) {
@@ -925,7 +968,19 @@ class _LibraryState extends State<Library> {
     lyricOffset = (data['lyricOffset'] as int? ?? 0).clamp(-3000, 3000);
     followLyrics = data['followLyrics'] != false;
     saved.addAll(Map<String, String>.from(data['saved']));
-    tracks.addAll((data['tracks'] as List).map((item) => Track.fromJson(item)));
+    tracks.addAll(readLibraryTracks(data['tracks']));
+    final evidence = data['provenance'];
+    if (evidence is Map) {
+      for (final entry in evidence.entries) {
+        try {
+          provenance[entry.key as String] = TrackProvenance.fromJson(
+            entry.value as Map,
+          );
+        } on Object {
+          // A malformed evidence record must not hide the saved audio.
+        }
+      }
+    }
     final playlists = data['availablePlaylists'] as Map<String, dynamic>?;
     if (playlists != null) {
       for (final entry in playlists.entries) {
@@ -933,9 +988,7 @@ class _LibraryState extends State<Library> {
           name: entry.value['name'] as String,
           artwork: entry.value['artwork'] as String?,
           url: entry.value['url'] as String?,
-          tracks: (entry.value['tracks'] as List)
-              .map((item) => Track.fromJson(item))
-              .toList(),
+          tracks: readLibraryTracks(entry.value['tracks']),
         );
       }
     } else if (tracks.isNotEmpty && title != 'Offline library') {
@@ -962,6 +1015,10 @@ class _LibraryState extends State<Library> {
     'searchSource': searchSource.name,
     'client': client.text.trim(),
     'jamendo': jamendo.text.trim(),
+    'schemaVersion': 2,
+    'provenance': provenance.map(
+      (id, evidence) => MapEntry(id, evidence.toJson()),
+    ),
     'tracks': tracks.map((track) => track.toJson()).toList(),
     'saved': saved,
     'liked': liked.toList(),
@@ -983,13 +1040,22 @@ class _LibraryState extends State<Library> {
   };
 
   Future<void> writeLibrary() async {
-    final temporary = File('${index.path}.tmp');
-    await temporary.writeAsString(jsonEncode(libraryData()), flush: true);
-    await temporary.rename(index.path);
+    if (libraryRecoveryBlocked) {
+      throw StateError(
+        'Library saving is paused because the saved library needs recovery.',
+      );
+    }
+    await LibraryStore(index).write(libraryData());
   }
 
   Future<void> run(Future<void> Function() work) async {
     if (busy) return;
+    if (libraryRecoveryBlocked) {
+      setState(
+        () => message = 'Library changes are paused to protect the damaged saved data. Both library files have been kept for recovery.',
+      );
+      return;
+    }
     setState(() {
       busy = true;
       message = '';
@@ -1003,12 +1069,16 @@ class _LibraryState extends State<Library> {
     }
   }
 
+  PlaylistProvider playlistProvider(PlaylistSource source) => switch (source) {
+    PlaylistSource.deezer => const Deezer(),
+    PlaylistSource.soundCloud => soundCloud,
+    PlaylistSource.spotify => spotify,
+  };
+
   Future<void> load(Playlist playlist, {bool preview = false}) async {
-    final imported = await switch (playlist.source) {
-      PlaylistSource.deezer => const Deezer().tracks(playlist.id),
-      PlaylistSource.soundCloud => soundCloud.tracks(playlist.id),
-      PlaylistSource.spotify => loadSpotifyTracks(playlist.id),
-    };
+    final imported = playlist.source == PlaylistSource.spotify
+        ? await loadSpotifyTracks(playlist.id)
+        : await playlistProvider(playlist.source).tracks(playlist.id);
     if (preview) {
       if (!mounted) return;
       setState(() {
@@ -1074,7 +1144,6 @@ class _LibraryState extends State<Library> {
   }
 
   final downloadJobs = TransferQueue(4);
-  final batchToolRequests = <TransferQueue, Future<bool>>{};
   Future<bool>? toolPrompt;
 
   Future<bool> requireTools(String feature, List<int> groups) async {
@@ -1193,7 +1262,6 @@ class _LibraryState extends State<Library> {
         }),
       );
       downloadProgress = null;
-      batchToolRequests.remove(transfers);
       activeTransfers = null;
       await save();
     }
@@ -1205,6 +1273,11 @@ class _LibraryState extends State<Library> {
     bool saveResult = true,
     TransferQueue? transfers,
   }) async {
+    if (libraryRecoveryBlocked) {
+      throw StateError(
+        'Downloads are paused until the saved library can be recovered.',
+      );
+    }
     if (file(track).existsSync() || transfers?.cancelled == true) return;
     setState(() {
       failedDownloads.remove(track.id);
@@ -1220,37 +1293,17 @@ class _LibraryState extends State<Library> {
 
     try {
       Object? onlineError;
-      String? source;
+      TrackProvenance? source;
       try {
         source = await Catalogs(jamendo.text.trim()).download(
           track,
           (extension) => file(track, extension),
           transfers: transfers,
+          chooseMatch: (matches) => chooseCatalogMatch(matches, transfers),
           onProgress: updateProgress,
         );
       } on TransferCancelled {
         rethrow;
-      } catch (error) {
-        onlineError = error;
-      }
-      try {
-        if (source == null &&
-            supportsDesktopAudioTools &&
-            transfers?.cancelled != true &&
-            (transfers == null
-                ? await requireTools('online recording lookup', [0, 1, 2])
-                : await batchToolRequests.putIfAbsent(
-                    transfers,
-                    () => requireTools('online recording lookup', [0, 1, 2]),
-                  )) &&
-            transfers?.cancelled != true) {
-          source = await downloadDesktopAudio(
-            track,
-            file(track, 'mp3'),
-            transfers: transfers,
-            onProgress: updateProgress,
-          );
-        }
       } catch (error) {
         onlineError = error;
       }
@@ -1260,13 +1313,21 @@ class _LibraryState extends State<Library> {
       if (source == null && onlineError != null) throw onlineError;
       if (source == null) {
         failedDownloads.add(track.id);
-        status[track.id] =
-            supportsDesktopAudioTools && desktopTools?.ready(1) != true
-            ? 'No catalog match. Recording lookup needs optional tools.'
-            : 'No downloadable match';
+        status[track.id] = 'No catalog match with download permission';
       } else {
-        saved[track.id] = source;
-        if (saveResult) await save();
+        provenance[track.id] = source;
+        saved[track.id] = source.provider;
+        if (saveResult) {
+          try {
+            await save();
+          } catch (_) {
+            provenance.remove(track.id);
+            saved.remove(track.id);
+            final downloaded = file(track);
+            if (await downloaded.exists()) await downloaded.delete();
+            rethrow;
+          }
+        }
       }
     } on TransferCancelled {
       status[track.id] = 'Cancelled before transfer';
@@ -1298,6 +1359,7 @@ class _LibraryState extends State<Library> {
       final temporary = await File(path).copy('${destination.path}.part');
       await temporary.rename(destination.path);
       tracks.add(track);
+      provenance.remove(track.id);
       saved[track.id] = 'Local file';
       await save();
     }
@@ -1480,6 +1542,7 @@ class _LibraryState extends State<Library> {
     final incoming = AudioPlayer();
     preparingTransition = true;
     fadePlayer = incoming;
+    TrackProvenance? evidence;
     try {
       final nextFile = file(track);
       if (nextFile.existsSync()) {
@@ -1489,8 +1552,12 @@ class _LibraryState extends State<Library> {
             .resolvePlayable(track);
         if (match == null) return;
         await incoming.setSource(UrlSource(match.url.toString()));
+        evidence = match.provenance;
       }
-      if (mounted && revision == playbackRevision) preloadedId = track.id;
+      if (mounted && revision == playbackRevision) {
+        preloadedId = track.id;
+        preloadedProvenance = evidence;
+      }
     } catch (_) {
       if (mounted && revision == playbackRevision) await cancelFade();
     } finally {
@@ -1516,6 +1583,8 @@ class _LibraryState extends State<Library> {
       player = incoming;
       fadePlayer = null;
       preloadedId = null;
+      playingProvenance = preloadedProvenance;
+      preloadedProvenance = null;
       bindPlayback();
       rememberTrack(track);
       await outgoing.dispose();
@@ -1670,38 +1739,23 @@ class _LibraryState extends State<Library> {
       }
       final gain = await playbackGain(track);
       if (!mounted || sleepExpired) return;
+      TrackProvenance? streamEvidence;
       Source source = DeviceFileSource(file(track).path);
       if (!file(track).existsSync()) {
-        final match = await Catalogs(jamendo.text.trim())
-            .resolvePlayable(track);
+        final match = await Catalogs(jamendo.text.trim()).resolvePlayable(
+          track,
+          chooseMatch: (matches) => chooseCatalogMatch(matches, null),
+        );
         if (match != null) {
           source = UrlSource(match.url.toString());
+          streamEvidence = match.provenance;
         } else {
-          final cache = await getTemporaryDirectory();
-          final audio =
-              recentAudioCache[track.id] ??
-              File(
-                '${cache.path}/velocear-${Uri.encodeComponent(track.id)}.mp3',
-              );
-          if (!await audio.exists()) {
-            final found =
-                supportsDesktopAudioTools &&
-                    await requireTools('online playback fallback', [0, 1, 2])
-                ? await downloadDesktopAudio(track, audio)
-                : null;
-            if (found == null)
-              throw Exception('No playable audio source found for this track.');
-          }
-          recentAudioCache[track.id] = audio;
-          while (recentAudioCache.length > 8) {
-            final oldest = recentAudioCache.keys.first;
-            recentAudioCache.remove(oldest);
-          }
-          source = DeviceFileSource(audio.path);
+          throw Exception('No playable catalog audio found for this track.');
         }
       }
       await player.play(source, position: start, volume: gain * playbackVolume);
       if (!mounted) return;
+      playingProvenance = streamEvidence;
       activeGain = gain;
       if (sleepExpired) await player.pause();
       if (!mounted) return;
@@ -1921,11 +1975,7 @@ class _LibraryState extends State<Library> {
     try {
       final results =
           cachedPlaylists(query) ??
-          await switch (source) {
-            PlaylistSource.deezer => const Deezer().search(query),
-            PlaylistSource.soundCloud => soundCloud.search(query),
-            PlaylistSource.spotify => spotify.search(query),
-          };
+          await playlistProvider(source).search(query);
       if (!mounted || revision != searchRevision || source != searchSource) {
         return;
       }
@@ -3086,7 +3136,9 @@ class _LibraryState extends State<Library> {
     final name = playlist.name.replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '-');
     await FilePicker.saveFile(
       fileName: '${name.isEmpty ? 'Velocear-playlist' : name}.json',
-      bytes: Uint8List.fromList(utf8.encode(encodePlaylist(playlist))),
+      bytes: Uint8List.fromList(
+        utf8.encode(encodePlaylist(playlist, provenance: provenance)),
+      ),
       mimeType: 'application/json',
     );
   }
@@ -3140,7 +3192,12 @@ class _LibraryState extends State<Library> {
               height: MediaQuery.sizeOf(context).height * .6,
               child: ListView(
                 children: [
-                  const ListTile(title: Text('Choose a recording')),
+                  const ListTile(
+                    title: Text('Choose a recording'),
+                    subtitle: Text(
+                      'License unknown. Select only a recording you have permission to download.',
+                    ),
+                  ),
                   for (final option in options)
                     ListTile(
                       title: Text(option.title),
@@ -3157,6 +3214,7 @@ class _LibraryState extends State<Library> {
       },
     );
     if (downloaded == null) return;
+    provenance.remove(track.id);
     saved[track.id] = downloaded;
     failedDownloads.remove(track.id);
     status.remove(track.id);
@@ -3187,6 +3245,16 @@ class _LibraryState extends State<Library> {
     } finally {
       status.remove(track.id);
     }
+    provenance[track.id] = TrackProvenance(
+      provider: 'User-supplied link',
+      id: track.id,
+      source: url.toString(),
+      title: track.title,
+      creator: track.artist,
+      seconds: track.seconds,
+      album: track.album,
+      retrievedAt: DateTime.now().toUtc(),
+    );
     saved[track.id] = 'Direct audio link';
     failedDownloads.remove(track.id);
     await save();
@@ -3204,6 +3272,7 @@ class _LibraryState extends State<Library> {
     final destination = file(track, extension);
     final partial = await File(path).copy('${destination.path}.part');
     await partial.rename(destination.path);
+    provenance.remove(track.id);
     saved[track.id] = 'Local file';
     await save();
   }
@@ -3245,6 +3314,7 @@ class _LibraryState extends State<Library> {
         final target = file(track);
         if (await target.exists()) await target.delete();
         saved.remove(track.id);
+        provenance.remove(track.id);
       }
       await save();
     });
@@ -4285,6 +4355,10 @@ class _LibraryState extends State<Library> {
               return NowPlaying(
                 key: ValueKey(current.id),
                 track: current,
+                provenance:
+                    provenance[current.id] ??
+                    (current.id == playing?.id ? playingProvenance : null) ??
+                    current.importedEvidence,
                 player: player,
                 position: current.id == track.id ? position : Duration.zero,
                 duration: current.id == track.id
@@ -5096,7 +5170,8 @@ class _DirectAudioLinkDialogState extends State<DirectAudioLinkDialog> {
       keyboardType: TextInputType.url,
       decoration: const InputDecoration(
         labelText: 'Direct HTTPS audio link',
-        helperText: 'MP3, WAV, FLAC, or M4A',
+        helperText: 'Use only links you have permission to download.',
+        helperMaxLines: 2,
       ),
       onChanged: (value) => setState(() => link = value.trim()),
     ),
@@ -5118,6 +5193,7 @@ class _DirectAudioLinkDialogState extends State<DirectAudioLinkDialog> {
 typedef LyricsSettings = ({double scale, int offset, bool follow});
 
 class NowPlaying extends StatefulWidget {
+  final TrackProvenance? provenance;
   final Track track;
   final AudioPlayer player;
   final Duration position, duration;
@@ -5139,6 +5215,7 @@ class NowPlaying extends StatefulWidget {
   const NowPlaying({
     super.key,
     required this.track,
+    this.provenance,
     required this.player,
     required this.position,
     required this.duration,
@@ -5553,6 +5630,35 @@ class _NowPlayingState extends State<NowPlaying> {
             const SizedBox(height: 24),
             Text('Track details', style: theme.textTheme.titleLarge),
             const SizedBox(height: 10),
+            if (widget.provenance case final evidence?) ...[
+              Text(evidence.provider),
+              Text(
+                evidence.license == null
+                    ? 'License information unavailable'
+                    : '${evidence.licenseName} · Provider reported',
+              ),
+              Text(
+                evidence.canDownload
+                    ? 'Catalog download supported'
+                    : 'Catalog download permission unknown',
+              ),
+              for (final restriction in evidence.restrictions)
+                Text(restriction),
+              SelectableText(evidence.attribution),
+              for (final (label, link) in [
+                ('Original source', evidence.source),
+                ('License', evidence.licenseUrl),
+              ])
+                if (Uri.tryParse(link ?? '') case final uri?
+                    when {'http', 'https'}.contains(uri.scheme) &&
+                        uri.host.isNotEmpty)
+                  TextButton(
+                    onPressed: () =>
+                        launchUrl(uri, mode: LaunchMode.externalApplication),
+                    child: Text(label),
+                  ),
+            ] else
+              const Text('License information unavailable'),
             for (final (label, value) in details)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),

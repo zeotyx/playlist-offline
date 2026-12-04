@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'desktop_audio_tools.dart';
+import 'provenance.dart';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
@@ -12,7 +13,9 @@ import 'package:http/http.dart' as http;
 class Track {
   final String id, title, artist, spotifyUrl;
   final int seconds;
-  final String? artwork, album;
+  final String? artwork, album, referenceProvider, referenceId, isrc;
+  final String? referencePlaylistId, attribution;
+  final TrackProvenance? importedEvidence;
 
   const Track(
     this.id,
@@ -22,6 +25,12 @@ class Track {
     this.spotifyUrl, {
     this.artwork,
     this.album,
+    this.referenceProvider,
+    this.referenceId,
+    this.isrc,
+    this.referencePlaylistId,
+    this.attribution,
+    this.importedEvidence,
   });
 
   factory Track.fromJson(Map<String, dynamic> json) => Track(
@@ -32,6 +41,12 @@ class Track {
     json['spotifyUrl'],
     artwork: json['artwork'] as String?,
     album: json['album'] as String?,
+    referenceProvider: json['referenceProvider'] as String?,
+    referenceId: json['referenceId'] as String?,
+    isrc: json['isrc'] as String?,
+    referencePlaylistId: json['referencePlaylistId'] as String?,
+    attribution: json['attribution'] as String?,
+    importedEvidence: TrackProvenance.readPortable(json['provenance']),
   );
 
   Map<String, dynamic> toJson() => {
@@ -42,6 +57,13 @@ class Track {
     'spotifyUrl': spotifyUrl,
     if (artwork != null) 'artwork': artwork,
     if (album != null) 'album': album,
+    if (referenceProvider != null) 'referenceProvider': referenceProvider,
+    if (referenceId != null) 'referenceId': referenceId,
+    if (isrc != null) 'isrc': isrc,
+    if (referencePlaylistId != null) 'referencePlaylistId': referencePlaylistId,
+    if (attribution != null) 'attribution': attribution,
+    if (importedEvidence != null)
+      'provenance': importedEvidence!.portableJson(),
   };
 }
 
@@ -75,10 +97,12 @@ class Playlist {
 Future<Map<String, dynamic>> getJson(
   Uri uri, {
   Map<String, String>? headers,
+  http.Client? client,
 }) async {
-  final response = await http
-      .get(uri, headers: headers)
-      .timeout(const Duration(seconds: 20));
+  final response =
+      await (client?.get(uri, headers: headers) ??
+              http.get(uri, headers: headers))
+          .timeout(const Duration(seconds: 20));
   if (response.statusCode != 200) {
     throw Exception('${uri.host} returned HTTP ${response.statusCode}.');
   }
@@ -218,9 +242,15 @@ enum PlaylistSource {
   const PlaylistSource(this.label);
 }
 
-class Deezer {
+abstract interface class PlaylistProvider {
+  Future<List<Playlist>> search(String query);
+  Future<List<Track>> tracks(String id);
+}
+
+class Deezer implements PlaylistProvider {
   const Deezer();
 
+  @override
   Future<List<Playlist>> search(String query) async {
     final page = await getJson(
       Uri.https('api.deezer.com', '/search/playlist', {
@@ -247,6 +277,7 @@ class Deezer {
     ];
   }
 
+  @override
   Future<List<Track>> tracks(String id) async {
     final result = <Track>[];
     var offset = 0;
@@ -273,6 +304,9 @@ class Deezer {
             artist is String ? artist : '',
             duration,
             'https://www.deezer.com/track/$trackId',
+            referenceProvider: 'Deezer',
+            referencePlaylistId: id,
+            referenceId: '$trackId',
             artwork: item['album']?['cover_medium'] as String?,
             album: item['album']?['title'] as String?,
           ),
@@ -357,6 +391,9 @@ Future<(String, List<Track>, int)> importPublicPlaylist(Uri link) async {
           item['subtitle'] as String? ?? '',
           duration ~/ 1000,
           'https://open.spotify.com/track/$id',
+          referenceProvider: 'Spotify',
+          referenceId: id,
+          referencePlaylistId: segments.last,
         ),
       );
     } else {
@@ -374,6 +411,9 @@ Future<(String, List<Track>, int)> importPublicPlaylist(Uri link) async {
               '',
           duration ~/ 1000,
           item['permalink_url'] ?? '',
+          referenceProvider: 'SoundCloud',
+          referenceId: urn,
+          referencePlaylistId: segments.join('/'),
         ),
       );
     }
@@ -390,7 +430,7 @@ Future<(String, List<Track>, int)> importPublicPlaylist(Uri link) async {
   );
 }
 
-class Spotify {
+class Spotify implements PlaylistProvider {
   static const redirect = 'http://127.0.0.1:43821/callback';
   String? _token;
 
@@ -504,6 +544,7 @@ class Spotify {
       )
       .toList();
 
+  @override
   Future<List<Playlist>> search(String query) async {
     final page = await _get(
       Uri.https('api.spotify.com', '/v1/search', {
@@ -523,6 +564,7 @@ class Spotify {
     ];
   }
 
+  @override
   Future<List<Track>> tracks(String id) async {
     final tracks = <Track>[];
     await for (final entry in _items('/v1/playlists/$id/items')) {
@@ -537,6 +579,10 @@ class Spotify {
           (item['artists'] as List).map((artist) => artist['name']).join(', '),
           (item['duration_ms'] as int) ~/ 1000,
           'https://open.spotify.com/track/${item['id']}',
+          referenceProvider: 'Spotify',
+          referencePlaylistId: id,
+          referenceId: item['id'] as String,
+          isrc: item['external_ids']?['isrc'] as String?,
         ),
       );
     }
@@ -563,7 +609,7 @@ class Spotify {
   }
 }
 
-class SoundCloud {
+class SoundCloud implements PlaylistProvider {
   final String token;
   const SoundCloud(this.token);
 
@@ -576,6 +622,7 @@ class SoundCloud {
     return getJson(uri, headers: {'Authorization': 'OAuth $token'});
   }
 
+  @override
   Future<List<Playlist>> search(String query) async {
     final page = await _get(
       Uri.https('api.soundcloud.com', '/playlists', {
@@ -598,6 +645,7 @@ class SoundCloud {
     ];
   }
 
+  @override
   Future<List<Track>> tracks(String urn) async {
     Uri? next = Uri.https('api.soundcloud.com', '/playlists/$urn/tracks', {
       'linked_partitioning': 'true',
@@ -619,6 +667,9 @@ class SoundCloud {
             metadata?['artist'] ?? item['user']?['username'] ?? '',
             (item['duration'] as int) ~/ 1000,
             item['permalink_url'] ?? '',
+            referenceProvider: 'SoundCloud',
+            referencePlaylistId: urn,
+            referenceId: id,
             artwork: item['artwork_url'] as String?,
           ),
         );
@@ -630,18 +681,84 @@ class SoundCloud {
   }
 }
 
+enum MatchConfidence { exactIdentifier, high, ambiguous, low, none }
+
+String? normalizeIsrc(String? value) {
+  final candidate = value?.trim().toUpperCase().replaceAll('-', '');
+  return candidate != null &&
+          RegExp(r'^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$').hasMatch(candidate)
+      ? candidate
+      : null;
+}
+
 class Match {
   final String provider, title, artist;
   final int seconds;
   final Uri url;
-  const Match(this.provider, this.title, this.artist, this.seconds, this.url);
+  final TrackProvenance? provenance;
+  final String? isrc;
+  const Match(
+    this.provider,
+    this.title,
+    this.artist,
+    this.seconds,
+    this.url, {
+    this.provenance,
+    this.isrc,
+  });
 
-  bool matches(Track track) {
+  MatchConfidence confidenceFor(Track track) {
+    final original = normalizeIsrc(track.isrc);
+    final candidate = normalizeIsrc(isrc);
+    if (original != null && candidate != null) {
+      return original == candidate
+          ? MatchConfidence.exactIdentifier
+          : MatchConfidence.none;
+    }
+    final evidence = provenance;
+    if (evidence != null &&
+        track.referenceId == evidence.id &&
+        track.referenceProvider?.toLowerCase() ==
+            evidence.provider.toLowerCase() &&
+        evidence.fileName == null)
+      return MatchConfidence.exactIdentifier;
+
     String normalize(String value) =>
         value.toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' ');
-    return normalize(title) == normalize(track.title) &&
-        normalize(artist) == normalize(track.artist) &&
-        (seconds - track.seconds).abs() <= 3;
+    if (normalize(title) != normalize(track.title) ||
+        normalize(artist) != normalize(track.artist))
+      return MatchConfidence.none;
+    if (seconds <= 0 ||
+        track.seconds <= 0 ||
+        (seconds - track.seconds).abs() > 3) {
+      return MatchConfidence.low;
+    }
+    if (track.album case final album?
+        when evidence?.album != null &&
+            normalize(album) != normalize(evidence!.album!)) {
+      return MatchConfidence.ambiguous;
+    }
+    return MatchConfidence.high;
+  }
+
+  bool matches(Track track) => {
+    MatchConfidence.exactIdentifier,
+    MatchConfidence.high,
+    MatchConfidence.ambiguous,
+  }.contains(confidenceFor(track));
+
+  static List<Match> preferred(Track track, Iterable<Match> candidates) {
+    final distinct = {
+      for (final match in candidates)
+        if (match.matches(track)) match.url: match,
+    }.values;
+    final exact = distinct
+        .where(
+          (match) =>
+              match.confidenceFor(track) == MatchConfidence.exactIdentifier,
+        )
+        .toList();
+    return exact.isEmpty ? distinct.toList() : exact;
   }
 }
 
@@ -686,52 +803,18 @@ class TransferCancelled implements Exception {
   const TransferCancelled();
 }
 
-class Catalogs {
-  final String jamendoId;
-  const Catalogs(this.jamendoId);
+typedef ReadProviderJson = Future<Map<String, dynamic>> Function(Uri uri);
 
-  static final Map<String, ({Uri url, DateTime expires})> _sourceCache = {};
+abstract interface class AudioProvider {
+  Future<List<Match>> search(Track track, {bool streaming = false});
+}
 
-  Future<Match?> resolvePlayable(Track track) async {
-    final cached = _sourceCache[track.id];
-    if (cached != null && cached.expires.isAfter(DateTime.now())) {
-      return Match(
-        'Cached public audio',
-        track.title,
-        track.artist,
-        track.seconds,
-        cached.url,
-      );
-    }
-    final lookups = <Future<List<Match>>>[
-      publicAudio(track),
-      if (jamendoId.isNotEmpty) jamendo(track),
-    ];
-    final pending = lookups
-        .map(
-          (future) => future
-              .then((items) => items.where((m) => m.matches(track)).toList())
-              .catchError((_) => <Match>[]),
-        )
-        .toList();
-    while (pending.isNotEmpty) {
-      final winner = await Future.any(
-        pending.map((future) => future.then((items) => (future, items))),
-      );
-      pending.remove(winner.$1);
-      if (winner.$2.isNotEmpty) {
-        final match = winner.$2.first;
-        _sourceCache[track.id] = (
-          url: match.url,
-          expires: DateTime.now().add(const Duration(minutes: 20)),
-        );
-        return match;
-      }
-    }
-    return null;
-  }
+class ArchiveAudioProvider implements AudioProvider {
+  const ArchiveAudioProvider({this.readJson = getJson});
+  final ReadProviderJson readJson;
 
-  Future<List<Match>> publicAudio(Track track) async {
+  @override
+  Future<List<Match>> search(Track track, {bool streaming = false}) async {
     if (track.title.trim().isEmpty ||
         track.artist.trim().isEmpty ||
         track.seconds <= 0)
@@ -740,10 +823,9 @@ class Catalogs {
         '"${value.replaceAll(r'\', ' ').replaceAll('"', ' ')}"';
     final title = phrase(track.title);
     final artist = phrase(track.artist);
-    final page = await getJson(
+    final page = await readJson(
       Uri.https('archive.org', '/advancedsearch.php', {
-        'q':
-            'mediatype:audio AND creator:$artist AND (title:$title OR collection:freemusicarchive)',
+        'q': 'mediatype:audio AND creator:$artist AND title:$title',
         'fl[]': 'identifier',
         'rows': '12',
         'output': 'json',
@@ -779,7 +861,7 @@ class Catalogs {
   }
 
   Future<List<Match>> _archiveMatches(String id, Track track) async {
-    final item = await getJson(Uri.https('archive.org', '/metadata/$id'));
+    final item = await readJson(Uri.https('archive.org', '/metadata/$id'));
     final metadata = item['metadata'];
     final files = item['files'];
     if (metadata is! Map || files is! List) return [];
@@ -788,18 +870,10 @@ class Catalogs {
       return [];
     final results = <Match>[];
     for (final file in files.whereType<Map<String, dynamic>>()) {
-      final license = Uri.tryParse(
-        (file['licenseurl'] ?? metadata['licenseurl']).toString(),
-      );
-      if (license == null ||
-          !{
-            'creativecommons.org',
-            'www.creativecommons.org',
-          }.contains(license.host) ||
-          !RegExp(
-            r'^/(licenses/(by|by-sa|by-nd|by-nc|by-nc-sa|by-nc-nd)/|publicdomain/(zero|mark)/)',
-          ).hasMatch(license.path))
-        continue;
+      final fileLicense = file['licenseurl'];
+      final itemLicense = metadata['licenseurl'];
+      final license = fileLicense ?? itemLicense;
+      final collections = metadata['collection'];
       final name = file['name'];
       final title = file['title'] ?? metadata['title'];
       final artist = file['artist'] ?? file['creator'] ?? metadata['creator'];
@@ -820,48 +894,196 @@ class Catalogs {
       if (path.any((part) => part.isEmpty || part == '.' || part == '..'))
         continue;
       final seconds = values.fold<double>(0, (sum, v) => sum * 60 + v!).round();
+      final audio = Uri(
+        scheme: 'https',
+        host: 'archive.org',
+        pathSegments: ['download', id, ...path],
+      );
+      final provenance = TrackProvenance(
+        provider: 'Internet Archive',
+        id: id,
+        fileName: name,
+        title: title,
+        creator: artist,
+        seconds: seconds,
+        source: 'https://archive.org/details/$id',
+        metadataUrl: 'https://archive.org/metadata/$id',
+        audio: audio.toString(),
+        retrievedAt: DateTime.now().toUtc(),
+        licenseUrl: license is String ? license : null,
+        conflicting:
+            fileLicense != null &&
+            itemLicense != null &&
+            (MusicLicense.parse(fileLicense) !=
+                    MusicLicense.parse(itemLicense) ||
+                fileLicense
+                        .toString()
+                        .replaceFirst(RegExp(r'^https?://(?:www\.)?'), '')
+                        .replaceFirst(RegExp(r'/$'), '') !=
+                    itemLicense
+                        .toString()
+                        .replaceFirst(RegExp(r'^https?://(?:www\.)?'), '')
+                        .replaceFirst(RegExp(r'/$'), '')),
+        collections: collections is List
+            ? collections.whereType<String>().toList()
+            : collections is String
+            ? [collections]
+            : [],
+      );
+      if (!provenance.canDownload) continue;
       final match = Match(
-        'Public audio',
+        provenance.provider,
         title,
         artist,
         seconds,
-        Uri(
-          scheme: 'https',
-          host: 'archive.org',
-          pathSegments: ['download', id, ...path],
-        ),
+        audio,
+        provenance: provenance,
       );
       if (match.matches(track)) results.add(match);
     }
     return results;
   }
+}
 
-  Future<List<Match>> jamendo(Track track) async {
-    final data = await getJson(
+class JamendoAudioProvider implements AudioProvider {
+  const JamendoAudioProvider(this.jamendoId, {this.readJson = getJson});
+  final String jamendoId;
+  final ReadProviderJson readJson;
+
+  @override
+  Future<List<Match>> search(Track track, {bool streaming = false}) async {
+    final data = await readJson(
       Uri.https('api.jamendo.com', '/v3.0/tracks/', {
         'client_id': jamendoId,
         'namesearch': track.title,
         'artist_name': track.artist,
         'type': 'single albumtrack',
         'audiodlformat': 'mp32',
+        'include': 'licenses',
         'limit': '20',
       }),
     );
     if (data['headers']['status'] != 'success') {
       throw Exception('Jamendo rejected the search. Check your client ID.');
     }
-    return [
-      for (final item in data['results'])
-        if (item['audiodownload_allowed'] == true &&
-            (item['audiodownload'] as String).startsWith('https://'))
+    final results = data['results'];
+    if (results is! List) return [];
+    final matches = <Match>[];
+    for (final item in results.whereType<Map>()) {
+      final title = item['name'];
+      final artist = item['artist_name'];
+      final duration = item['duration'];
+      final id = item['id'];
+      final raw = item[streaming ? 'audio' : 'audiodownload'];
+      final audio = raw is String ? Uri.tryParse(raw) : null;
+      if (id is! String ||
+          title is! String ||
+          artist is! String ||
+          duration is! int ||
+          audio == null ||
+          audio.scheme != 'https' ||
+          audio.host.isEmpty)
+        continue;
+      final provenance = TrackProvenance(
+        provider: 'Jamendo',
+        id: id,
+        title: title,
+        creator: artist,
+        seconds: duration,
+        album: item['album_name'] is String ? item['album_name'] : null,
+        source: item['shareurl'] is String
+            ? item['shareurl']
+            : 'https://www.jamendo.com/track/$id',
+        audio: streaming ? null : audio.toString(),
+        retrievedAt: DateTime.now().toUtc(),
+        licenseUrl: item['license_ccurl'] is String
+            ? item['license_ccurl']
+            : null,
+        downloadAllowed: item['audiodownload_allowed'] == true,
+      );
+      if (streaming || provenance.canDownload) {
+        matches.add(
           Match(
             'Jamendo',
-            item['name'],
-            item['artist_name'],
-            item['duration'],
-            Uri.parse(item['audiodownload']),
+            title,
+            artist,
+            duration,
+            audio,
+            provenance: provenance,
           ),
-    ];
+        );
+      }
+    }
+    return matches;
+  }
+}
+
+class Catalogs {
+  final String jamendoId;
+  const Catalogs(this.jamendoId, {this.audioProviders, this.transferClient});
+  final List<AudioProvider>? audioProviders;
+  final http.Client? transferClient;
+  List<AudioProvider> get providers =>
+      audioProviders ??
+      [
+        const ArchiveAudioProvider(),
+        if (jamendoId.isNotEmpty) JamendoAudioProvider(jamendoId),
+      ];
+
+  static final _playbackCache =
+      <
+        (
+          String,
+          String,
+          String,
+          String,
+          int,
+          String?,
+          String?,
+          String?,
+          String?,
+        ),
+        ({Match match, DateTime expires})
+      >{};
+
+  Future<Match?> resolvePlayable(
+    Track track, {
+    Future<Match?> Function(List<Match>)? chooseMatch,
+  }) async {
+    final key = (
+      jamendoId,
+      track.id,
+      track.title,
+      track.artist,
+      track.seconds,
+      track.isrc,
+      track.referenceProvider,
+      track.referenceId,
+      track.album,
+    );
+    final cached = audioProviders == null ? _playbackCache[key] : null;
+    if (cached != null && cached.expires.isAfter(DateTime.now()))
+      return cached.match;
+    final results = await Future.wait([
+      for (final provider in providers)
+        provider.search(track, streaming: true).catchError((_) => <Match>[]),
+    ]);
+    final matches = Match.preferred(track, results.expand((items) => items));
+    if (matches.isEmpty) return null;
+    if (matches.length == 1 &&
+        matches.single.confidenceFor(track) != MatchConfidence.ambiguous) {
+      if (audioProviders == null) {
+        if (_playbackCache.length >= 128)
+          _playbackCache.remove(_playbackCache.keys.first);
+        _playbackCache[key] = (
+          match: matches.single,
+          expires: DateTime.now().add(const Duration(minutes: 20)),
+        );
+      }
+      return matches.single;
+    }
+    final choice = await chooseMatch?.call(matches);
+    return matches.contains(choice) ? choice : null;
   }
 
   static const audioExtensions = ['mp3', 'wav', 'flac', 'm4a'];
@@ -871,17 +1093,37 @@ class Catalogs {
     Uri url,
     File Function(String) destination, {
     void Function(int?)? onProgress,
+    TransferQueue? transfers,
+    http.Client? client,
   }) async {
     if (url.scheme != 'https' || url.host.isEmpty) {
       throw Exception('Enter a direct HTTPS audio link.');
     }
-    final client = http.Client();
-    final partial = File('${destination('mp3').path}.part');
+    final targetFile = destination('mp3');
+    final staging = await targetFile.parent.createTemp('.velocear-audio-');
+    final partial = File('${staging.path}/audio.part');
+    final transport = client ?? http.Client();
     try {
       final timeout = const Duration(seconds: 25);
-      final response = await client
-          .send(http.Request('GET', url))
-          .timeout(timeout);
+      var target = url;
+      late http.StreamedResponse response;
+      for (var redirects = 0; ; redirects++) {
+        if (transfers?.cancelled == true) throw const TransferCancelled();
+        final request = http.Request('GET', target)..followRedirects = false;
+        response = await transport.send(request).timeout(timeout);
+        final location = response.headers['location'];
+        if (!{301, 302, 303, 307, 308}.contains(response.statusCode) ||
+            location == null)
+          break;
+        await response.stream.listen(null).cancel();
+        target = target.resolve(location);
+        if (redirects >= 4 ||
+            target.scheme != 'https' ||
+            target.host.isEmpty ||
+            target.userInfo.isNotEmpty) {
+          throw Exception('Audio download redirected to an unsupported URL.');
+        }
+      }
       final type = (response.headers['content-type'] ?? '')
           .split(';')
           .first
@@ -897,13 +1139,19 @@ class Catalogs {
       }
       var received = 0;
       final total = response.contentLength;
+      const limit = 250 * 1024 * 1024;
+      if (total != null && total > limit)
+        throw Exception('Audio exceeds the 250 MiB limit.');
       final sample = <int>[];
       await response.stream
           .timeout(timeout)
           .map((chunk) {
             final remaining = 16 - sample.length;
             if (remaining > 0) sample.addAll(chunk.take(remaining));
+            if (transfers?.cancelled == true) throw const TransferCancelled();
             received += chunk.length;
+            if (received > limit)
+              throw Exception('Audio exceeds the 250 MiB limit.');
             onProgress?.call(
               total == null || total == 0
                   ? null
@@ -912,17 +1160,14 @@ class Catalogs {
             return chunk;
           })
           .pipe(partial.openWrite());
+      if (transfers?.cancelled == true) throw const TransferCancelled();
       if (received == 0 || (total != null && received != total)) {
         throw Exception('The audio download ended before it was complete.');
       }
       bool signature(String value, [int start = 0]) =>
           sample.length >= start + value.length &&
           String.fromCharCodes(sample.skip(start).take(value.length)) == value;
-      final extension = switch (type) {
-        'audio/wav' || 'audio/wave' || 'audio/x-wav' => 'wav',
-        'audio/flac' || 'audio/x-flac' => 'flac',
-        'audio/mp4' || 'audio/x-m4a' || 'audio/m4a' => 'm4a',
-        'audio/mpeg' || 'audio/mp3' || 'audio/x-mp3' => 'mp3',
+      final extension = switch (sample) {
         _ when signature('RIFF') && signature('WAVE', 8) => 'wav',
         _ when signature('fLaC') => 'flac',
         _ when signature('ftyp', 4) => 'm4a',
@@ -934,17 +1179,25 @@ class Catalogs {
           'mp3',
         _ => throw Exception('Choose an MP3, WAV, FLAC, or M4A file.'),
       };
-      await partial.rename(destination(extension).path);
+      final promoted = destination(extension);
+      if (await promoted.exists()) {
+        throw FileSystemException(
+          'A file already exists at the selected audio path.',
+          promoted.path,
+        );
+      }
+      await partial.rename(promoted.path);
     } finally {
-      client.close();
-      if (await partial.exists()) await partial.delete();
+      if (client == null) transport.close();
+      await staging.delete(recursive: true);
     }
   }
 
-  Future<String?> download(
+  Future<TrackProvenance?> download(
     Track track,
     File Function(String) destination, {
     TransferQueue? transfers,
+    Future<Match?> Function(List<Match>)? chooseMatch,
     void Function(int?)? onProgress,
   }) async {
     final errors = <String>[];
@@ -958,15 +1211,44 @@ class Catalogs {
     }
 
     final catalogs = await Future.wait([
-      lookup(publicAudio(track)),
-      if (jamendoId.isNotEmpty) lookup(jamendo(track)),
+      for (final provider in providers) lookup(provider.search(track)),
     ]);
-    final matches = catalogs.expand((matches) => matches);
-    Future<String?> transferMatches() async {
+    final matches = Match.preferred(
+      track,
+      catalogs
+          .expand((items) => items)
+          .where(
+            (match) =>
+                match.provenance?.canDownload == true &&
+                match.provenance?.audio == match.url.toString(),
+          ),
+    );
+    if (matches.length > 1 ||
+        (matches.length == 1 &&
+            matches.single.confidenceFor(track) == MatchConfidence.ambiguous)) {
+      final selected = await chooseMatch?.call(matches);
+      if (selected == null || !matches.contains(selected)) {
+        throw Exception(
+          'Multiple catalog recordings match. No recording selected.',
+        );
+      }
+      matches
+        ..clear()
+        ..add(selected);
+    }
+    Future<TrackProvenance?> transferMatches() async {
       for (final match in matches.where((match) => match.matches(track))) {
         try {
-          await saveAudio(match.url, destination, onProgress: onProgress);
-          return match.provider;
+          await saveAudio(
+            match.url,
+            destination,
+            onProgress: onProgress,
+            transfers: transfers,
+            client: transferClient,
+          );
+          return match.provenance;
+        } on TransferCancelled {
+          rethrow;
         } catch (error) {
           errors.add('${match.provider}: $error');
         }
@@ -1169,4 +1451,17 @@ Future<String?> downloadDesktopAudio(
   }
 
   return transfers == null ? transferMatches() : transfers.run(transferMatches);
+}
+
+List<Track> readLibraryTracks(Object? records) {
+  if (records is! List) return [];
+  final tracks = <Track>[];
+  for (final record in records.whereType<Map<String, dynamic>>()) {
+    try {
+      tracks.add(Track.fromJson(record));
+    } on TypeError {
+      // Skip this record and keep the rest of the library.
+    }
+  }
+  return tracks;
 }

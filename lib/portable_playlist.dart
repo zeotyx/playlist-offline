@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'services.dart';
+import 'provenance.dart';
 
 typedef PortablePlaylist = ({
   String name,
@@ -9,14 +10,27 @@ typedef PortablePlaylist = ({
   String? url,
 });
 
-String encodePlaylist(PortablePlaylist playlist) =>
-    const JsonEncoder.withIndent('  ').convert({
-      'format': 'velocear-playlist-v1',
-      'name': playlist.name,
-      'artwork': playlist.artwork,
-      'url': playlist.url,
-      'tracks': playlist.tracks.map((track) => track.toJson()).toList(),
-    });
+String encodePlaylist(
+  PortablePlaylist playlist, {
+  Map<String, TrackProvenance> provenance = const {},
+}) => const JsonEncoder.withIndent('  ').convert({
+  'format': 'velocear-playlist-v1',
+  'name': playlist.name,
+  'artwork': playlist.artwork,
+  'url': playlist.url,
+  'tracks': [
+    for (final track in playlist.tracks)
+      {
+        ...track.toJson(),
+        if (provenance[track.id] case final evidence?
+            when evidence.provider == 'Internet Archive' ||
+                evidence.provider == 'Jamendo') ...{
+          'attribution': evidence.attribution,
+          'provenance': evidence.portableJson(),
+        },
+      },
+  ],
+});
 
 PortablePlaylist decodePlaylist(String source) {
   final data = jsonDecode(source);
@@ -60,6 +74,20 @@ PortablePlaylist decodePlaylist(String source) {
       https(item['spotifyUrl']) ?? '',
       artwork: https(item['artwork']),
       album: item['album'] is String ? item['album'] as String : null,
+      referenceProvider: item['referenceProvider'] is String
+          ? item['referenceProvider'] as String
+          : null,
+      referenceId: item['referenceId'] is String
+          ? item['referenceId'] as String
+          : null,
+      isrc: item['isrc'] is String ? item['isrc'] as String : null,
+      referencePlaylistId: item['referencePlaylistId'] is String
+          ? item['referencePlaylistId'] as String
+          : null,
+      attribution: item['attribution'] is String
+          ? item['attribution'] as String
+          : null,
+      importedEvidence: TrackProvenance.readPortable(item['provenance']),
     );
   }
   return (
