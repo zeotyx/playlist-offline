@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'desktop_audio_tools.dart';
+import 'tool_manager.dart';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
@@ -28,6 +29,9 @@ Future<void> main() async {
   await MediaControls.initialize();
   final folder = await getApplicationSupportDirectory();
   await folder.create(recursive: true);
+  if (supportsDesktopAudioTools) {
+    desktopTools = ToolManager(Directory('${folder.path}/audio-tools'));
+  }
   runApp(
     MaterialApp(
       title: 'Velocear',
@@ -567,6 +571,7 @@ class _LibraryState extends State<Library> {
       !selectingTracks;
 
   Future<int?> tempoFor(Track track) {
+    if (desktopTools?.ready(0) != true) return Future.value();
     final audio = file(track);
     final stat = audio.statSync();
     if (stat.type != FileSystemEntityType.file) return Future.value();
@@ -596,7 +601,7 @@ class _LibraryState extends State<Library> {
   int get transitionSeconds =>
       mixingQueue && crossfadeSeconds == 0 ? 6 : crossfadeSeconds;
   bool get alignMixBeats =>
-      supportsDesktopAudioTools && (mixingQueue || beatMix);
+      desktopTools?.ready(0) == true && (mixingQueue || beatMix);
   bool volumeLeveling = false;
   final trackGains = <String, Future<double>>{};
   double activeGain = 1;
@@ -605,7 +610,7 @@ class _LibraryState extends State<Library> {
   bool sleepExpired = false;
 
   Future<double> playbackGain(Track track) async {
-    if (!volumeLeveling || !supportsDesktopAudioTools) return 1;
+    if (!volumeLeveling || desktopTools?.ready(0) != true) return 1;
     final audio = file(track);
     final stat = await audio.stat();
     final key = '${audio.path}:${stat.modified}:${stat.size}';
@@ -708,7 +713,15 @@ class _LibraryState extends State<Library> {
                   ),
                   onTap: current == null || available.length < 2
                       ? null
-                      : () {
+                      : () async {
+                          if (supportsDesktopAudioTools &&
+                              desktopTools?.ready(0) != true) {
+                            await requireTools(
+                              'beat alignment for the queue mix',
+                              [0],
+                            );
+                          }
+                          if (!mounted || !context.mounted) return;
                           setState(() {
                             mixingQueue = true;
                             playbackQueue = orderPlayback(
@@ -1060,6 +1073,89 @@ class _LibraryState extends State<Library> {
     message = 'Saved $name · $count';
   }
 
+  final downloadJobs = TransferQueue(4);
+  final batchToolRequests = <TransferQueue, Future<bool>>{};
+  Future<bool>? toolPrompt;
+
+  Future<bool> requireTools(String feature, List<int> groups) async {
+    final manager = desktopTools;
+    if (manager == null || !mounted) return false;
+    final missing = groups.where((group) => !manager.ready(group)).toList();
+    if (missing.isEmpty) return true;
+    if (toolPrompt != null) {
+      await toolPrompt;
+      return groups.every(manager.ready);
+    }
+    final future = _installTools(feature, manager, missing);
+    toolPrompt = future;
+    try {
+      return await future;
+    } finally {
+      toolPrompt = null;
+    }
+  }
+
+  Future<bool> _installTools(
+    String feature,
+    ToolManager manager,
+    List<int> missing,
+  ) async {
+    final names = missing
+        .map((group) => ToolManager.tools[group].first)
+        .join(', ');
+    final size =
+        missing.fold<int>(
+          0,
+          (total, group) => total + ToolManager.downloadBytes(group),
+        ) /
+        1000000;
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Install tools for $feature?'),
+        content: Text(
+          'This feature needs $names to find or process audio. Download size: ${size.toStringAsFixed(1)} MB.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Download and install'),
+          ),
+        ],
+      ),
+    );
+    if (approved != true || !mounted) return false;
+    final messenger = ScaffoldMessenger.of(context);
+    final progress = messenger.showSnackBar(
+      const SnackBar(
+        content: Text('Downloading and checking optional tools…'),
+        duration: Duration(hours: 1),
+      ),
+    );
+    try {
+      for (final group in missing) {
+        await manager.install(group);
+      }
+      return true;
+    } catch (error) {
+      if (mounted)
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              'Tool installation failed. Retry in Settings. $error',
+            ),
+          ),
+        );
+      return false;
+    } finally {
+      progress.close();
+    }
+  }
+
   Future<int> downloadTracks(List<Track> selection) async {
     final pending = {for (final track in selection) track.id: track}.values
         .where((track) => !file(track).existsSync())
@@ -1081,7 +1177,9 @@ class _LibraryState extends State<Library> {
       });
       await Future.wait(
         pending.map((track) async {
-          await download(track, saveResult: false, transfers: transfers);
+          await downloadJobs.run(
+            () => download(track, saveResult: false, transfers: transfers),
+          );
           if (!mounted) return;
           setState(() {
             finished++;
@@ -1095,6 +1193,7 @@ class _LibraryState extends State<Library> {
         }),
       );
       downloadProgress = null;
+      batchToolRequests.remove(transfers);
       activeTransfers = null;
       await save();
     }
@@ -1106,7 +1205,7 @@ class _LibraryState extends State<Library> {
     bool saveResult = true,
     TransferQueue? transfers,
   }) async {
-    if (file(track).existsSync()) return;
+    if (file(track).existsSync() || transfers?.cancelled == true) return;
     setState(() {
       failedDownloads.remove(track.id);
       status[track.id] = 'Searching…';
@@ -1123,28 +1222,48 @@ class _LibraryState extends State<Library> {
       Object? onlineError;
       String? source;
       try {
-        source = await downloadDesktopAudio(
+        source = await Catalogs(jamendo.text.trim()).download(
           track,
-          file(track, 'mp3'),
+          (extension) => file(track, extension),
           transfers: transfers,
           onProgress: updateProgress,
         );
+      } on TransferCancelled {
+        rethrow;
+      } catch (error) {
+        onlineError = error;
+      }
+      try {
+        if (source == null &&
+            supportsDesktopAudioTools &&
+            transfers?.cancelled != true &&
+            (transfers == null
+                ? await requireTools('online recording lookup', [0, 1, 2])
+                : await batchToolRequests.putIfAbsent(
+                    transfers,
+                    () => requireTools('online recording lookup', [0, 1, 2]),
+                  )) &&
+            transfers?.cancelled != true) {
+          source = await downloadDesktopAudio(
+            track,
+            file(track, 'mp3'),
+            transfers: transfers,
+            onProgress: updateProgress,
+          );
+        }
       } catch (error) {
         onlineError = error;
       }
       if (source == null && transfers?.cancelled == true) {
         throw const TransferCancelled();
       }
-      source ??= await Catalogs(jamendo.text.trim()).download(
-        track,
-        (extension) => file(track, extension),
-        transfers: transfers,
-        onProgress: updateProgress,
-      );
       if (source == null && onlineError != null) throw onlineError;
       if (source == null) {
         failedDownloads.add(track.id);
-        status[track.id] = 'No downloadable match';
+        status[track.id] =
+            supportsDesktopAudioTools && desktopTools?.ready(1) != true
+            ? 'No catalog match. Recording lookup needs optional tools.'
+            : 'No downloadable match';
       } else {
         saved[track.id] = source;
         if (saveResult) await save();
@@ -1546,6 +1665,9 @@ class _LibraryState extends State<Library> {
     try {
       await cancelFade();
       if (sleepAfterTrack != track.id) sleepAfterTrack = null;
+      if (supportsDesktopAudioTools && mix && desktopTools?.ready(0) != true) {
+        await requireTools('beat alignment for the mix', [0]);
+      }
       final gain = await playbackGain(track);
       if (!mounted || sleepExpired) return;
       Source source = DeviceFileSource(file(track).path);
@@ -1562,7 +1684,11 @@ class _LibraryState extends State<Library> {
                 '${cache.path}/velocear-${Uri.encodeComponent(track.id)}.mp3',
               );
           if (!await audio.exists()) {
-            final found = await downloadDesktopAudio(track, audio);
+            final found =
+                supportsDesktopAudioTools &&
+                    await requireTools('online playback fallback', [0, 1, 2])
+                ? await downloadDesktopAudio(track, audio)
+                : null;
             if (found == null)
               throw Exception('No playable audio source found for this track.');
           }
@@ -1957,6 +2083,46 @@ class _LibraryState extends State<Library> {
                 },
               ),
               if (supportsDesktopAudioTools)
+                StatefulBuilder(
+                  builder: (context, update) => ExpansionTile(
+                    title: const Text('Optional audio tools'),
+                    subtitle: const Text(
+                      'Recording lookup, beat analysis and volume leveling',
+                    ),
+                    children: [
+                      for (
+                        var group = 0;
+                        group < ToolManager.tools.length;
+                        group++
+                      )
+                        ListTile(
+                          title: Text(ToolManager.tools[group].join(' and ')),
+                          subtitle: Text(
+                            desktopTools?.ready(group) == true
+                                ? 'Installed'
+                                : ToolManager.supported
+                                ? 'Available to install · ${ToolManager.versions[group]}'
+                                : 'Unavailable on this architecture',
+                          ),
+                          trailing:
+                              desktopTools?.ready(group) != true &&
+                                  ToolManager.supported
+                              ? TextButton(
+                                  onPressed: () async {
+                                    await requireTools(
+                                      ToolManager.tools[group].first,
+                                      [group],
+                                    );
+                                    if (context.mounted) update(() {});
+                                  },
+                                  child: const Text('Install'),
+                                )
+                              : null,
+                        ),
+                    ],
+                  ),
+                ),
+              if (supportsDesktopAudioTools)
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Volume leveling'),
@@ -1964,7 +2130,10 @@ class _LibraryState extends State<Library> {
                     'Reduce loudness jumps between saved tracks. Applies from the next track.',
                   ),
                   value: volumeLeveling,
-                  onChanged: (enabled) {
+                  onChanged: (enabled) async {
+                    if (enabled && !await requireTools('volume leveling', [0]))
+                      return;
+                    if (!mounted) return;
                     setState(() => volumeLeveling = enabled);
                     storePlayback();
                   },
@@ -2010,7 +2179,11 @@ class _LibraryState extends State<Library> {
                       'Aligns downloaded tracks with a similar tempo.',
                     ),
                     value: beatMix,
-                    onChanged: (enabled) {
+                    onChanged: (enabled) async {
+                      if (enabled &&
+                          !await requireTools('beat-aware crossfade', [0]))
+                        return;
+                      if (!context.mounted) return;
                       update(() => beatMix = enabled);
                       beatAnalysisKey = null;
                       beatCue = null;
@@ -2953,6 +3126,7 @@ class _LibraryState extends State<Library> {
   }
 
   Future<void> chooseAlternate(Track track) async {
+    if (!await requireTools('alternate recording lookup', [0, 1, 2])) return;
     final downloaded = await downloadDesktopAudio(
       track,
       file(track, 'mp3'),
