@@ -10,6 +10,8 @@ The Linux and Windows archives contain `audio-tools/licenses/LICENSE.txt` (GPL v
 
 The Linux FFmpeg binary reports n8.1.4-20261203, `--enable-gpl`, `--enable-version3`, and a large set of statically linked external libraries. Its complete `-buildconf` output is obtainable from the binary. `Sources.txt` links BtbN's pinned build tag (build-script commit `451e14d68f79cb7aa7916ff7f50961fc306ffb1f`) and FFmpeg n8.1.4 but does not itself supply complete corresponding source, exact dependency revisions, and build instructions. The Windows build has not been executed to compare its configuration.
 
+The upstream [build run](https://github.com/BtbN/FFmpeg-Builds/actions/runs/47103299388) exposes a `download-cache` artifact (ID `15715654979`, about 2.26 GB) containing dependency source downloads. The artifact is currently available but GitHub Actions artifacts expire; it is not a durable source distribution for Velocear's releases. Its contents have not been independently checked against both shipped FFmpeg binaries.
+
 ## Package inventory
 
 `pubspec.lock` lists 107 packages: 102 hosted package directories in the local pub cache have a top-level license file, and five are Flutter SDK packages. This is a file-presence check, not an individual license interpretation. `dbus` contains MPL-2.0 text. The application notices contain all direct runtime package names, but a full audit of all 107 license texts and native Gradle, CocoaPods, Windows, and Linux components remains open.
