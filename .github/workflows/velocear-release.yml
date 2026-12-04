@@ -124,6 +124,16 @@ jobs:
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk dist/Velocear.apk
           unzip -tq dist/Velocear.apk
+          flutter build apk --release --target-platform android-arm64 --dart-define="SPOTIFY_CLIENT_ID=$SPOTIFY_CLIENT_ID" --dart-define="JAMENDO_CLIENT_ID=$JAMENDO_CLIENT_ID"
+          cp build/app/outputs/flutter-apk/app-release.apk dist/Velocear-android-arm64.apk
+          unzip -tq dist/Velocear-android-arm64.apk
+          python3 tools/check-android-arm64.py dist/Velocear.apk dist/Velocear-android-arm64.apk
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: matrix.platform == 'android'
+        with:
+          name: android-arm64
+          path: dist/Velocear-android-arm64.apk
+          if-no-files-found: error
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ${{ matrix.platform }}
@@ -149,7 +159,7 @@ jobs:
         run: |
           python3 tools/release_metadata.py "$RELEASE_TAG" --write-notes build/release-notes.md
           cd dist
-          sha256sum Velocear-linux-x86_64.tar.gz Velocear-Setup.exe Velocear.ipa Velocear.apk > SHA256SUMS.txt
+          sha256sum Velocear-linux-x86_64.tar.gz Velocear-Setup.exe Velocear.ipa Velocear.apk Velocear-android-arm64.apk > SHA256SUMS.txt
           release_flags=()
           if [[ "$RELEASE_TAG" == *-* ]]; then release_flags+=(--prerelease); fi
-          gh release create "$RELEASE_TAG" --verify-tag "${release_flags[@]}" --title "Velocear ${RELEASE_TAG#velocear-}" --notes-file ../build/release-notes.md Velocear-linux-x86_64.tar.gz Velocear-Setup.exe Velocear.ipa Velocear.apk SHA256SUMS.txt
+          gh release create "$RELEASE_TAG" --verify-tag "${release_flags[@]}" --title "Velocear ${RELEASE_TAG#velocear-}" --notes-file ../build/release-notes.md Velocear-linux-x86_64.tar.gz Velocear-Setup.exe Velocear.ipa Velocear.apk Velocear-android-arm64.apk SHA256SUMS.txt

@@ -32,6 +32,37 @@ Map<String, Object?> jamendoTrack(bool allowed) => {
 };
 
 void main() {
+  test(
+    'direct transfer retries temporary server errors before writing',
+    () async {
+      final root = await Directory.systemTemp.createTemp('velocear-retry-');
+      addTearDown(() => root.delete(recursive: true));
+      var requests = 0;
+      final client = MockClient((_) async {
+        if (++requests == 1) {
+          return http.Response('', 503, headers: {'retry-after': '0'});
+        }
+        return http.Response(
+          'ID3audio',
+          200,
+          headers: {'content-type': 'audio/mpeg'},
+        );
+      });
+      addTearDown(client.close);
+      final audio = File('${root.path}/audio.mp3');
+      await Catalogs.saveAudio(
+        Uri.https('example.org', '/audio.mp3'),
+        (_) => audio,
+        client: client,
+      );
+      expect(requests, 2);
+      expect(await audio.readAsString(), 'ID3audio');
+      expect(await root.list().map((entry) => entry.path).toList(), [
+        audio.path,
+      ]);
+    },
+  );
+
   test('Archive searches then reads item and file metadata', () async {
     final requests = <Uri>[];
     final client = MockClient((request) async {

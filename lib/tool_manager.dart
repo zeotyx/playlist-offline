@@ -36,6 +36,27 @@ const _pins = {
   ],
 };
 
+class ToolInstallControl {
+  ToolInstallControl({this.onProgress});
+
+  final void Function(int received, int? total)? onProgress;
+  bool _cancelled = false;
+  void Function()? _abort;
+
+  void cancel() {
+    _cancelled = true;
+    _abort?.call();
+  }
+
+  void _check() {
+    if (_cancelled) throw const ToolInstallCancelled();
+  }
+}
+
+class ToolInstallCancelled implements Exception {
+  const ToolInstallCancelled();
+}
+
 class ToolManager {
   ToolManager(this.root);
   final Directory root;
@@ -79,14 +100,16 @@ class ToolManager {
     }
   }
 
-  Future<void> install(int group) => _pending.putIfAbsent(
-    group,
-    () => _install(group).whenComplete(() {
-      _pending.remove(group);
-    }),
-  );
+  Future<void> install(int group, {ToolInstallControl? control}) =>
+      _pending.putIfAbsent(
+        group,
+        () => _install(group, control).whenComplete(() {
+          _pending.remove(group);
+        }),
+      );
 
-  Future<void> _install(int group) async {
+  Future<void> _install(int group, ToolInstallControl? control) async {
+    control?._check();
     if (!supported)
       throw UnsupportedError('Tool downloads require x64 Linux or Windows.');
     if (ready(group)) return;
@@ -98,6 +121,8 @@ class ToolManager {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20);
     try {
+      control?._abort = () => client.close(force: true);
+      control?._check();
       var uri = Uri.parse(url);
       HttpClientResponse? response;
       for (var hop = 0; hop < 6; hop++) {
@@ -125,15 +150,20 @@ class ToolManager {
         );
       }
       var received = 0;
+      final stream = response!;
+      final total = stream.contentLength;
+      control?.onProgress?.call(0, total < 0 ? null : total);
       final sink = archive.openWrite();
       try {
         await sink.addStream(
-          response!.timeout(const Duration(seconds: 30)).map((bytes) {
+          stream.timeout(const Duration(seconds: 30)).map((bytes) {
+            control?._check();
             received += bytes.length;
             if (received > 350 * 1024 * 1024)
               throw const FormatException(
                 'Tool archive exceeds the download limit.',
               );
+            control?.onProgress?.call(received, total < 0 ? null : total);
             return bytes;
           }),
         );
@@ -142,6 +172,7 @@ class ToolManager {
       }
       await verifyChecksum(archive, expected);
       for (final name in tools[group]) {
+        control?._check();
         final target = File('${payload.path}/$name$suffix');
         if (group == 1) {
           await archive.copy(target.path);
@@ -153,6 +184,7 @@ class ToolManager {
           if (chmod.exitCode != 0)
             throw const FileSystemException('Could not make tool executable.');
         }
+        control?._check();
         final check = await Process.start(target.path, [
           group == 0 ? '-version' : '--version',
         ]);
@@ -170,12 +202,17 @@ class ToolManager {
           throw FormatException('Unexpected version for $name.');
         }
       }
+      control?._check();
       try {
         await payload.rename(directory(group).path);
       } on FileSystemException {
         if (!ready(group)) rethrow;
       }
+    } catch (_) {
+      control?._check();
+      rethrow;
     } finally {
+      control?._abort = null;
       client.close(force: true);
       await staging.delete(recursive: true);
     }

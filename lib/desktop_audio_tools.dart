@@ -1,8 +1,10 @@
 import 'dart:io';
 
+import 'capability_manager.dart';
 import 'tool_manager.dart';
 
 ToolManager? desktopTools;
+CapabilityManager get audioCapabilities => CapabilityManager(desktopTools);
 
 bool get supportsDesktopAudioTools => Platform.isLinux || Platform.isWindows;
 

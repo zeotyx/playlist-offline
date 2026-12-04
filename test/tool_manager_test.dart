@@ -1,9 +1,35 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:playlist_offline/capability_manager.dart';
 import 'package:playlist_offline/tool_manager.dart';
 
 void main() {
+  test('core audio features remain available without desktop tools', () {
+    const capabilities = CapabilityManager(null);
+    for (final feature in [
+      AudioCapability.localPlayback,
+      AudioCapability.catalogDownloads,
+      AudioCapability.playlistImport,
+      AudioCapability.crossfade,
+    ]) {
+      expect(capabilities.available(feature), isTrue);
+    }
+    expect(capabilities.available(AudioCapability.tempoAnalysis), isFalse);
+    expect(capabilities.available(AudioCapability.volumeLeveling), isFalse);
+  });
+
+  test('a cancelled tool installation does not create staging files', () async {
+    final root = await Directory.systemTemp.createTemp('velocear-cancel-');
+    addTearDown(() => root.delete(recursive: true));
+    final control = ToolInstallControl()..cancel();
+    await expectLater(
+      ToolManager(root).install(0, control: control),
+      throwsA(isA<ToolInstallCancelled>()),
+    );
+    expect(await root.list().isEmpty, isTrue);
+  });
+
   test('rejects a truncated or substituted tool download', () async {
     final root = await Directory.systemTemp.createTemp('velocear-checksum-');
     addTearDown(() => root.delete(recursive: true));

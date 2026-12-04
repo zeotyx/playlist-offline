@@ -158,6 +158,9 @@ jobs:
         run: |
           install -D tools/gradle-maven-mirror.gradle "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/velocear-maven-mirror.gradle"
           flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/Velocear.apk"
+          flutter build apk --release --target-platform android-arm64
+          python3 tools/check-android-arm64.py "$RUNNER_TEMP/Velocear.apk" build/app/outputs/flutter-apk/app-release.apk
       - name: Build and verify Windows installer
         if: matrix.platform == 'windows'
         env:

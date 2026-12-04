@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'desktop_audio_tools.dart';
+import 'capability_manager.dart';
 import 'tool_manager.dart';
 
 import 'package:audioplayers/audioplayers.dart';
@@ -572,7 +573,9 @@ class _LibraryState extends State<Library> {
       !selectingTracks;
 
   Future<int?> tempoFor(Track track) {
-    if (desktopTools?.ready(0) != true) return Future.value();
+    if (!audioCapabilities.available(AudioCapability.tempoAnalysis)) {
+      return Future.value();
+    }
     final audio = file(track);
     final stat = audio.statSync();
     if (stat.type != FileSystemEntityType.file) return Future.value();
@@ -602,7 +605,8 @@ class _LibraryState extends State<Library> {
   int get transitionSeconds =>
       mixingQueue && crossfadeSeconds == 0 ? 6 : crossfadeSeconds;
   bool get alignMixBeats =>
-      desktopTools?.ready(0) == true && (mixingQueue || beatMix);
+      audioCapabilities.available(AudioCapability.tempoAnalysis) &&
+      (mixingQueue || beatMix);
   bool volumeLeveling = false;
   final trackGains = <String, Future<double>>{};
   double activeGain = 1;
@@ -611,7 +615,10 @@ class _LibraryState extends State<Library> {
   bool sleepExpired = false;
 
   Future<double> playbackGain(Track track) async {
-    if (!volumeLeveling || desktopTools?.ready(0) != true) return 1;
+    if (!volumeLeveling ||
+        !audioCapabilities.available(AudioCapability.volumeLeveling)) {
+      return 1;
+    }
     final audio = file(track);
     final stat = await audio.stat();
     final key = '${audio.path}:${stat.modified}:${stat.size}';
@@ -1196,29 +1203,49 @@ class _LibraryState extends State<Library> {
     );
     if (approved != true || !mounted) return false;
     final messenger = ScaffoldMessenger.of(context);
+    final status = ValueNotifier('Connecting to the tool download…');
+    final control = ToolInstallControl(
+      onProgress: (received, total) {
+        final downloaded = (received / 1000000).toStringAsFixed(1);
+        final size = total == null
+            ? ''
+            : ' / ${(total / 1000000).toStringAsFixed(1)}';
+        final next = total == received
+            ? 'Verifying and preparing the tool…'
+            : 'Downloading optional tools · $downloaded$size MB';
+        status.value = next;
+      },
+    );
     final progress = messenger.showSnackBar(
-      const SnackBar(
-        content: Text('Downloading and checking optional tools…'),
-        duration: Duration(hours: 1),
+      SnackBar(
+        content: ValueListenableBuilder<String>(
+          valueListenable: status,
+          builder: (_, text, _) => Text(text),
+        ),
+        duration: const Duration(hours: 1),
+        action: SnackBarAction(label: 'Cancel', onPressed: control.cancel),
       ),
     );
     try {
       for (final group in missing) {
-        await manager.install(group);
+        await manager.install(group, control: control);
       }
       return true;
-    } catch (error) {
+    } on ToolInstallCancelled {
+      return false;
+    } catch (_) {
       if (mounted)
         messenger.showSnackBar(
           SnackBar(
             content: Text(
-              'Tool installation failed. Retry in Settings. $error',
+              'Tool installation failed. Check your connection and free space, then retry in Settings.',
             ),
           ),
         );
       return false;
     } finally {
       progress.close();
+      status.dispose();
     }
   }
 
