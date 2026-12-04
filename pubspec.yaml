@@ -68,6 +68,9 @@ flutter:
   uses-material-design: true
   assets:
     - assets/record-deck.jpg
+    - assets/fonts/OFL.txt
+    - LICENSE
+    - THIRD_PARTY_NOTICES.md
   fonts:
     - family: DM Sans
       fonts:

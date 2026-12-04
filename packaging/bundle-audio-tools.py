@@ -53,6 +53,10 @@ def main(platform, bundle):
     suffix = ".exe" if platform == "windows" else ""
     licenses = tools / "licenses"
     licenses.mkdir(exist_ok=True)
+    root = Path(__file__).resolve().parents[1]
+    shutil.copyfile(root / "LICENSE", licenses / "Velocear-GPL-3.0.txt")
+    shutil.copyfile(root / "THIRD_PARTY_NOTICES.md", licenses / "Velocear-THIRD_PARTY_NOTICES.md")
+    shutil.copyfile(root / "assets/fonts/OFL.txt", licenses / "DM-Sans-OFL.txt")
     sources = []
     with tempfile.TemporaryDirectory() as working:
         for repo, tag, name, expected in RELEASES[platform]:
