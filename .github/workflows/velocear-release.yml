@@ -129,6 +129,9 @@ jobs:
               }
           }
           gradle.beforeProject { project ->
+              project.repositories {
+                  maven { url = centralMirror }
+              }
               project.buildscript.repositories {
                   maven { url = centralMirror }
               }
@@ -140,7 +143,13 @@ jobs:
           SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
           JAMENDO_CLIENT_ID: ${{ vars.JAMENDO_CLIENT_ID }}
         run: |
-          flutter build apk --release --dart-define="SPOTIFY_CLIENT_ID=$SPOTIFY_CLIENT_ID" --dart-define="JAMENDO_CLIENT_ID=$JAMENDO_CLIENT_ID"
+          for attempt in 1 2 3; do
+            if flutter build apk --release --dart-define="SPOTIFY_CLIENT_ID=$SPOTIFY_CLIENT_ID" --dart-define="JAMENDO_CLIENT_ID=$JAMENDO_CLIENT_ID"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep 30
+          done
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk dist/Velocear.apk
           unzip -tq dist/Velocear.apk
