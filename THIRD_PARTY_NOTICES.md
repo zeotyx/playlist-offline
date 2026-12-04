@@ -7,7 +7,7 @@ Velocear's GPL-3.0-only declaration covers original application code only. Third
 | Flutter and Dart | Flutter 3.50.0 in CI; [Flutter](https://github.com/flutter/flutter) | Toolchain; Flutter engine/runtime included in builds | BSD-style licenses and bundled third-party notices. Verify generated release notices and engine source obligations. |
 | Flutter/Dart packages | Versions pinned in [pubspec.lock](pubspec.lock), from [pub.dev](https://pub.dev/) | Resolved during build; compiled into apps | Each package has its own license. A complete package-by-package release notice has not yet been generated or audited. |
 | FFmpeg/ffprobe | FFmpeg n8.1.4, BtbN GPL build 8.1; [FFmpeg](https://ffmpeg.org/) and [BtbN builds](https://github.com/BtbN/FFmpeg-Builds) | Bundled in Linux and Windows packages by [bundle-audio-tools.py](packaging/bundle-audio-tools.py) | GPL build; script extracts `LICENSE.txt`, `COPYING.GPLv3`, `COPYING.LGPLv3` when present. Verify exact configure flags, component licenses, complete corresponding source, build scripts and source offer in each published archive. |
-| yt-dlp | 2026.11.23; [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Bundled Linux/Windows executable | The main project is Unlicense; bundled executable can include separately licensed components. Script downloads `yt-dlp-LICENSE`, but full component notices and source availability require verification. |
+| yt-dlp | 2026.11.23; [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Bundled Linux/Windows executable | The project source is Unlicense, but the bundled Linux and Windows executables are PyInstaller builds containing GPLv3-or-later code and other components. The packaging script now includes `yt-dlp-LICENSE` and `yt-dlp-THIRD_PARTY_LICENSES.txt` for future releases. Existing release archives must be checked separately; component source availability still needs verification. |
 | Deno | 2.9.8; [Deno](https://github.com/denoland/deno) | Bundled Linux/Windows executable | MIT with third-party notices. Script downloads `deno-LICENSE.md`; verify whether additional component notices and source/build material are needed. |
 | DM Sans font | Version not recorded; [DM Sans](https://github.com/googlefonts/dm-fonts) | Bundled in `assets/fonts/` | SIL Open Font License; `assets/fonts/OFL.txt` is preserved. |
 | Banner photo | Version not applicable; [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Turntable_spinning.jpg) | Bundled image | CC BY 3.0, credited in README. Verify that shipped image matches cited source and attribution requirements. |
@@ -17,7 +17,7 @@ The packaging script records binary and source URLs in `audio-tools/licenses/Sou
 
 ## Flutter/Dart package inventory
 
-The lockfile contains the following resolved packages. License names and shipped notice text remain **unverified** for each package; this inventory must be audited before a compliance claim. Packages are obtained through pub.dev during the build and can be compiled into release artifacts.
+The lockfile contains the following resolved packages. In the local package cache, 102 hosted packages had a top-level license file; the other five are Flutter SDK packages, which are outside that cache. Presence of a file does not establish that release notices are complete. License names and shipped notice text remain **unverified** for each package; this inventory must be audited before a compliance claim. Packages are obtained through pub.dev during the build and can be compiled into release artifacts.
 
 | Package | Locked version | Declared role | License | Project URL |
 | --- | --- | --- | --- | --- |
@@ -128,3 +128,7 @@ The lockfile contains the following resolved packages. License names and shipped
 | xdg_directories | 1.1.0 | transitive | Requires verification | https://pub.dev/packages/xdg_directories |
 | xml | 7.1.0 | transitive | Requires verification | https://pub.dev/packages/xml |
 | yaml | 3.1.4 | transitive | Requires verification | https://pub.dev/packages/yaml |
+
+## Release audit status
+
+The published beta.7 archives predate the yt-dlp third-party notice change and have not been independently unpacked and audited here. A future Linux/Windows release will include that notice via the packaging script. The exact FFmpeg build configuration and complete corresponding source/build instructions remain unresolved. Do not treat this inventory as a compliance determination.

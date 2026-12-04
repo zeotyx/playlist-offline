@@ -71,6 +71,7 @@ def main(platform, bundle):
             elif repo.startswith("yt-dlp"):
                 shutil.move(asset, tools / ("yt-dlp" + suffix))
                 download(f"https://raw.githubusercontent.com/{repo}/{tag}/LICENSE", licenses / "yt-dlp-LICENSE")
+                download(f"https://raw.githubusercontent.com/{repo}/{tag}/THIRD_PARTY_LICENSES.txt", licenses / "yt-dlp-THIRD_PARTY_LICENSES.txt")
                 sources.append("Bundled components: https://github.com/yt-dlp/yt-dlp/blob/2026.11.23/README.md#the-licenses")
             else:
                 extract(asset, tools, {"deno" + suffix})
