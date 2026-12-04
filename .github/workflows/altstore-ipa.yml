@@ -6,23 +6,31 @@ permissions:
   contents: read
 
 jobs:
+  checks:
+    name: Required CI checks
+    uses: ./.github/workflows/contribution-checks.yml
+    permissions:
+      contents: read
   ipa:
-    runs-on: macos-26-intel
+    needs: checks
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Set up Flutter
         run: |
           git init "$RUNNER_TEMP/flutter"
           git -C "$RUNNER_TEMP/flutter" fetch --depth 1 https://github.com/flutter/flutter.git refs/tags/3.50.0:refs/tags/3.50.0
           git -C "$RUNNER_TEMP/flutter" checkout --detach 3.50.0
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Resolve committed dependencies
+        run: flutter pub get --enforce-lockfile
       - name: Build device IPA
         env:
           SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
           JAMENDO_CLIENT_ID: ${{ vars.JAMENDO_CLIENT_ID }}
         run: bash ./build-altstore-ipa.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: PlaylistOffline-IPA
           path: build/PlaylistOffline.ipa
