@@ -6,7 +6,7 @@ import unittest
 
 SCRIPT = pathlib.Path(__file__).parents[1] / "tools" / "check_android_signing_env.py"
 GOOD = {
-    "VELOCEAR_KEYSTORE_BASE64": "bm90LWEtcmVhbC1rZXk=",
+    "VELOCEAR_KEYSTORE_BASE64": "Zml4dHVyZQ==",
     "VELOCEAR_ANDROID_STORE_PASSWORD": "private",
     "VELOCEAR_ANDROID_KEY_ALIAS": "velocear-release",
     "VELOCEAR_ANDROID_KEY_PASSWORD": "private",
