@@ -1,5 +1,7 @@
 # CI, releases, and repository settings
 
+Before a public candidate, complete the mandatory checks in [release-candidate-checklist.md](release-candidate-checklist.md). Android credentials and the permanent certificate fingerprint are maintainer-managed; Android signing builds fail if required credentials are missing or an APK does not match the pinned identity. Release creation and attachment remain blocked until the beta 14 migration gate is explicitly approved.
+
 ## CI checks
 
 `Contribution checks` runs for pushes to `main`, pull requests targeting `main`, and manual runs. The release workflow calls the same reusable checks before it builds packages.
@@ -20,7 +22,7 @@ Dependabot proposes GitHub Actions, Dart Pub, and Android Gradle updates as pull
 3. A tag push validates the metadata, runs the shared CI checks, builds Linux, Windows, Android, and iPhone packages, and attaches build artifacts to the workflow run. It does **not** create a public GitHub release.
 4. To publish, open **Actions → Publish Velocear**, select the release tag as the workflow ref, and explicitly set `publish` to `true`. The workflow uses the matching changelog section and generates `SHA256SUMS.txt` before creating the release. A run from a branch cannot publish.
 
-The iPhone IPA is an unsigned SideStore preview, the Android APK is debug-signed, and the Windows installer is currently unsigned. SmartScreen can still warn about a new unsigned installer; packaging as an installer does not establish publisher reputation. Spotify and Jamendo client IDs are optional public app identifiers provided through repository variables for release builds. Never configure a Spotify client secret or other private credential as a Dart define: values embedded in a client app are public. The Audius client key is likewise treated as public client configuration.
+The iPhone IPA is an unsigned SideStore preview, Android release APKs use the permanent JKS identity when signed by the release workflow, and the Windows installer is currently unsigned. The **Android signing verification** workflow is manually dispatched from the default branch and uploads universal and ARM64 APKs, checksums, and a non-sensitive signing report as run-scoped Actions artifacts only. It does not publish a release or website update. `ANDROID_BETA14_MIGRATION_APPROVED` remains a separate release publication gate; beta 14 installations cannot upgrade in place to the new signer. SmartScreen can still warn about a new unsigned installer; packaging as an installer does not establish publisher reputation. Spotify and Jamendo client IDs are optional public app identifiers provided through repository variables for release builds. Never configure a Spotify client secret or other private credential as a Dart define: values embedded in a client app are public. The Audius client key is likewise treated as public client configuration.
 
 ### Reproducing CI locally
 
@@ -52,3 +54,9 @@ These settings are intentionally not changed by CI code. The repository owner sh
 ## Licensing review limits
 
 `tools/license_inventory.py` reports Pub package versions and the names of top-level license/notice files. It does not identify SPDX expressions, verify notice completeness, inspect every native dependency, or determine distribution compatibility. FFmpeg/ffprobe, yt-dlp, and Deno are optional runtime downloads on Linux and Windows. `packaging/bundle-audio-tools.py` contains a separate bundling path and license-copying logic; it is not called by the four-platform release workflow. The NSIS Windows installer uses zlib compression and carries the NSIS notice. The known open questions are recorded in [`release-license-audit.md`](release-license-audit.md). Do not describe the project as fully license-compliant based only on the generated inventory.
+
+### Android public signing
+
+Verification builds use the debug identity for installation in a disposable test environment. Public release dispatches require `ANDROID_RELEASE_KEYSTORE_BASE64`, `ANDROID_RELEASE_STORE_PASSWORD`, `ANDROID_RELEASE_KEY_ALIAS`, and `ANDROID_RELEASE_KEY_PASSWORD`. Save these as GitHub Actions secrets. Use the same dedicated signing identity for subsequent public APKs and keep a protected backup. The release job rejects the standard debug alias and certificate, verifies both APKs with Android's signing tool and requires matching certificate fingerprints, and removes the temporary keystore.
+
+Beta 14 used debug signing. Replacing it with a publicly signed build may require a reinstall. Document this before release and verify an in-place update between two builds signed with the dedicated identity.
