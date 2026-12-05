@@ -29,11 +29,29 @@ android {
         versionName = flutter.versionName
     }
 
+    val releaseStore = System.getenv("VELOCEAR_ANDROID_KEYSTORE")
+    val allowDebugRelease = System.getenv("VELOCEAR_ALLOW_DEBUG_SIGNING") == "true"
+    if (releaseStore.isNullOrBlank() && !allowDebugRelease) {
+        throw GradleException(
+            "Release signing requires VELOCEAR_ANDROID_KEYSTORE. " +
+                "Debug signing is allowed only for explicitly marked preview builds."
+        )
+    }
+    if (!releaseStore.isNullOrBlank()) {
+        signingConfigs.create("velocearRelease") {
+            storeFile = file(releaseStore)
+            storeType = "JKS"
+            storePassword = requireNotNull(System.getenv("VELOCEAR_ANDROID_STORE_PASSWORD"))
+            keyAlias = requireNotNull(System.getenv("VELOCEAR_ANDROID_KEY_ALIAS"))
+            keyPassword = requireNotNull(System.getenv("VELOCEAR_ANDROID_KEY_PASSWORD"))
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(
+                if (releaseStore.isNullOrBlank()) "debug" else "velocearRelease"
+            )
         }
     }
 }
