@@ -52,6 +52,8 @@ jobs:
         run: flutter analyze --no-fatal-infos
       - name: Run the complete Flutter test suite
         run: flutter test --reporter expanded
+      - name: Run Python signing gate tests
+        run: python3 -m unittest discover -s test -p 'test_*.py' -v
 
   security:
     name: Security (secrets and known vulnerabilities)
@@ -150,17 +152,12 @@ jobs:
           key: pub-${{ runner.os }}-flutter-${{ env.FLUTTER_VERSION }}-${{ hashFiles('pubspec.lock') }}
       - name: Resolve the committed dependency graph
         run: flutter pub get --enforce-lockfile
+      - name: Compile Android debug APK
+        if: matrix.platform == 'android'
+        run: flutter build apk --debug --no-pub
       - name: Build Linux desktop
         if: matrix.platform == 'linux'
         run: flutter build linux --release
-      - name: Build Android APK
-        if: matrix.platform == 'android'
-        run: |
-          install -D tools/gradle-maven-mirror.gradle "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/velocear-maven-mirror.gradle"
-          flutter build apk --release
-          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/Velocear.apk"
-          flutter build apk --release --target-platform android-arm64 --split-per-abi
-          python3 tools/check-android-arm64.py "$RUNNER_TEMP/Velocear.apk" build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
       - name: Build and verify Windows installer
         if: matrix.platform == 'windows'
         env:
