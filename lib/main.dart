@@ -33,7 +33,13 @@ Future<void> main() async {
   final folder = await getApplicationSupportDirectory();
   await folder.create(recursive: true);
   if (supportsDesktopAudioTools) {
-    desktopTools = ToolManager(Directory('${folder.path}/audio-tools'));
+    final manager = ToolManager(Directory('${folder.path}/audio-tools'));
+    desktopTools = manager;
+    try {
+      await manager.recoverInterruptedInstalls();
+    } on FileSystemException {
+      debugPrint('Optional tool staging could not be cleaned up.');
+    }
   }
   runApp(
     MaterialApp(
@@ -1168,11 +1174,94 @@ class _LibraryState extends State<Library> {
     }
   }
 
+  Widget _managedToolTile(BuildContext context, StateSetter update, int group) {
+    final manager = desktopTools;
+    final label = ToolManager.tools[group].join(' and ');
+    final version = manager?.installedVersion(group);
+    final ready = manager?.ready(group) == true;
+    final canUpdate = manager?.updateAvailable(group) == true;
+    return ListTile(
+      title: Text(label),
+      subtitle: Text(
+        version != null
+            ? 'Managed · $version'
+            : ready
+            ? 'Installed with the app'
+            : ToolManager.supported
+            ? 'Available · ${ToolManager.versions[group]}'
+            : 'Unavailable on this architecture',
+      ),
+      trailing: manager == null || !ToolManager.supported
+          ? null
+          : PopupMenuButton<String>(
+              tooltip: 'Manage $label',
+              itemBuilder: (_) => [
+                if (!ready)
+                  const PopupMenuItem(value: 'install', child: Text('Install')),
+                if (canUpdate)
+                  const PopupMenuItem(value: 'update', child: Text('Update')),
+                if (version != null)
+                  const PopupMenuItem(value: 'remove', child: Text('Remove')),
+              ],
+              onSelected: (action) async {
+                if (action == 'remove') {
+                  final confirmed = await showDialog<bool>(
+                    context: context,
+                    builder: (dialog) => AlertDialog(
+                      title: Text('Remove $label?'),
+                      content: const Text(
+                        'This removes the copy installed by Velocear. You can reinstall it here.',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(dialog, false),
+                          child: const Text('Cancel'),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(dialog, true),
+                          child: const Text('Remove'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (confirmed != true || !context.mounted) return;
+                  try {
+                    manager.remove(group);
+                  } catch (_) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'The tool could not be removed. Close any active audio jobs and try again.',
+                        ),
+                      ),
+                    );
+                  }
+                } else if (action == 'update') {
+                  if (toolPrompt != null) return;
+                  final pending = _installTools(label, manager, [
+                    group,
+                  ], updating: true);
+                  toolPrompt = pending;
+                  try {
+                    await pending;
+                  } finally {
+                    toolPrompt = null;
+                  }
+                } else {
+                  await requireTools(label, [group]);
+                }
+                if (context.mounted) update(() {});
+              },
+            ),
+    );
+  }
+
   Future<bool> _installTools(
     String feature,
     ToolManager manager,
-    List<int> missing,
-  ) async {
+    List<int> missing, {
+    bool updating = false,
+  }) async {
     final names = missing
         .map((group) => ToolManager.tools[group].first)
         .join(', ');
@@ -1185,9 +1274,13 @@ class _LibraryState extends State<Library> {
     final approved = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Install tools for $feature?'),
+        title: Text(
+          updating ? 'Update $feature?' : 'Install tools for $feature?',
+        ),
         content: Text(
-          'This feature needs $names to find or process audio. Download size: ${size.toStringAsFixed(1)} MB.',
+          updating
+              ? 'Install the verified update for $names. Download size: ${size.toStringAsFixed(1)} MB.'
+              : 'This feature needs $names to find or process audio. Download size: ${size.toStringAsFixed(1)} MB.',
         ),
         actions: [
           TextButton(
@@ -2168,31 +2261,8 @@ class _LibraryState extends State<Library> {
                     title: const Text('Optional audio tools'),
                     subtitle: const Text('Beat analysis and volume leveling'),
                     children: [
-                      for (final group in const [0])
-                        ListTile(
-                          title: Text(ToolManager.tools[group].join(' and ')),
-                          subtitle: Text(
-                            desktopTools?.ready(group) == true
-                                ? 'Installed'
-                                : ToolManager.supported
-                                ? 'Available to install · ${ToolManager.versions[group]}'
-                                : 'Unavailable on this architecture',
-                          ),
-                          trailing:
-                              desktopTools?.ready(group) != true &&
-                                  ToolManager.supported
-                              ? TextButton(
-                                  onPressed: () async {
-                                    await requireTools(
-                                      ToolManager.tools[group].first,
-                                      [group],
-                                    );
-                                    if (context.mounted) update(() {});
-                                  },
-                                  child: const Text('Install'),
-                                )
-                              : null,
-                        ),
+                      for (final group in const [0, 1, 2])
+                        _managedToolTile(context, update, group),
                     ],
                   ),
                 ),

@@ -1390,52 +1390,54 @@ Future<String?> downloadDesktopAudio(
       track.artist.trim().isEmpty)
     return null;
 
-  Future<String> runDownloader(List<String> arguments, Duration timeout) async {
-    final converter = bundledAudioTool('ffmpeg');
-    final runtime = bundledAudioTool('deno');
-    final process = await Process.start(audioTool('yt-dlp'), [
-      if (converter != null) ...['--ffmpeg-location', converter],
-      if (runtime != null) ...['--js-runtimes', 'deno:$runtime'],
-      '--ignore-config',
-      '--socket-timeout',
-      '10',
-      '--retries',
-      '1',
-      '--extractor-retries',
-      '1',
-      ...arguments,
-    ]);
-    final output = process.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .map((line) {
-          if (line.startsWith('VELOCEAR_PROGRESS:')) {
-            final percent = RegExp(r'([0-9]+(?:\.[0-9]+)?)%').firstMatch(line);
-            if (percent != null) {
-              final value = double.parse(percent[1]!).round();
-              onProgress?.call(value >= 100 ? null : value);
-            }
-          }
-          return '$line\n';
-        })
-        .join();
-    final errors = process.stderr.drain<void>();
-    try {
-      final code = await process.exitCode.timeout(timeout);
-      await errors;
-      if (code != 0)
-        throw Exception(
-          'The online audio source did not respond successfully.',
-        );
-      return await output;
-    } on TimeoutException {
-      process.kill(
-        Platform.isWindows ? ProcessSignal.sigterm : ProcessSignal.sigkill,
-      );
-      await process.exitCode;
-      throw Exception('The online audio request timed out.');
-    }
-  }
+  Future<String> runDownloader(List<String> arguments, Duration timeout) =>
+      withAudioTools([0, 1, 2], () async {
+        final converter = bundledAudioTool('ffmpeg');
+        final runtime = bundledAudioTool('deno');
+        final process = await Process.start(audioTool('yt-dlp'), [
+          if (converter != null) ...['--ffmpeg-location', converter],
+          if (runtime != null) ...['--js-runtimes', 'deno:$runtime'],
+          '--ignore-config',
+          '--socket-timeout',
+          '10',
+          '--retries',
+          '1',
+          '--extractor-retries',
+          '1',
+          ...arguments,
+        ]);
+        final output = process.stdout
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())
+            .map((line) {
+              if (line.startsWith('VELOCEAR_PROGRESS:')) {
+                final percent = RegExp(r'([0-9]+(?:\.[0-9]+)?)%')
+                    .firstMatch(line);
+                if (percent != null) {
+                  final value = double.parse(percent[1]!).round();
+                  onProgress?.call(value >= 100 ? null : value);
+                }
+              }
+              return '$line\n';
+            })
+            .join();
+        final errors = process.stderr.drain<void>();
+        try {
+          final code = await process.exitCode.timeout(timeout);
+          await errors;
+          if (code != 0)
+            throw Exception(
+              'The online audio source did not respond successfully.',
+            );
+          return await output;
+        } on TimeoutException {
+          process.kill(
+            Platform.isWindows ? ProcessSignal.sigterm : ProcessSignal.sigkill,
+          );
+          await process.exitCode;
+          throw Exception('The online audio request timed out.');
+        }
+      });
 
   String normalize(String value) => value
       .toLowerCase()

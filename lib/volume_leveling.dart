@@ -8,6 +8,16 @@ import 'desktop_audio_tools.dart';
 /// Estimate loudness from the first minute and attenuate louder recordings.
 Future<double> measurePlaybackGain(File audio) async {
   try {
+    return await withAudioTools([0], () => _measurePlaybackGain(audio));
+  } on FormatException {
+    return 1;
+  } on FileSystemException {
+    return 1;
+  }
+}
+
+Future<double> _measurePlaybackGain(File audio) async {
+  try {
     final process = await Process.start(audioTool('ffmpeg'), [
       '-nostdin',
       '-hide_banner',

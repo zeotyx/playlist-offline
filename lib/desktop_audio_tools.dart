@@ -18,3 +18,8 @@ String? bundledAudioTool(String name) {
 }
 
 String audioTool(String name) => bundledAudioTool(name) ?? name;
+
+Future<T> withAudioTools<T>(List<int> groups, Future<T> Function() work) {
+  final manager = desktopTools;
+  return manager == null ? work() : manager.use(groups, work);
+}

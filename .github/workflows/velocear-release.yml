@@ -22,11 +22,12 @@ jobs:
   validate-release:
     name: Validate tag, app version, and changelog
     needs: checks
-    if: startsWith(github.ref, 'refs/tags/velocear-v')
+    if: startsWith(github.ref, 'refs/tags/velocear-v') || (github.event_name == 'workflow_dispatch' && inputs.publish == false)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Validate release metadata
+        if: startsWith(github.ref, 'refs/tags/velocear-v')
         run: python3 tools/release_metadata.py "$GITHUB_REF_NAME"
 
   package:
@@ -124,8 +125,8 @@ jobs:
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk dist/Velocear.apk
           unzip -tq dist/Velocear.apk
-          flutter build apk --release --target-platform android-arm64 --dart-define="SPOTIFY_CLIENT_ID=$SPOTIFY_CLIENT_ID" --dart-define="JAMENDO_CLIENT_ID=$JAMENDO_CLIENT_ID"
-          cp build/app/outputs/flutter-apk/app-release.apk dist/Velocear-android-arm64.apk
+          flutter build apk --release --target-platform android-arm64 --split-per-abi --dart-define="SPOTIFY_CLIENT_ID=$SPOTIFY_CLIENT_ID" --dart-define="JAMENDO_CLIENT_ID=$JAMENDO_CLIENT_ID"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist/Velocear-android-arm64.apk
           unzip -tq dist/Velocear-android-arm64.apk
           python3 tools/check-android-arm64.py dist/Velocear.apk dist/Velocear-android-arm64.apk
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -141,7 +142,7 @@ jobs:
           if-no-files-found: error
   release:
     needs: package
-    if: github.event_name == 'workflow_dispatch' && inputs.publish == true
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == true && startsWith(github.ref, 'refs/tags/velocear-v')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
