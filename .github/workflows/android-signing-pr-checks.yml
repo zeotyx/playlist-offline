@@ -28,9 +28,4 @@ jobs:
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
           "$(go env GOPATH)/bin/actionlint" .github/workflows/*.yml
       - name: Run Android signing helper tests without credentials
-        run: >-
-          python3 -m unittest
-          test.test_android_signing_env
-          test.test_android_migration_gate
-          test.test_verify_android_signatures
-          -v
+        run: python3 -m unittest discover -s test -p 'test_*.py' -v
