@@ -30,7 +30,7 @@ jobs:
           SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
           JAMENDO_CLIENT_ID: ${{ vars.JAMENDO_CLIENT_ID }}
         run: bash ./build-altstore-ipa.sh
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: PlaylistOffline-IPA
           path: build/PlaylistOffline.ipa
