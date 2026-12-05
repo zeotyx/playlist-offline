@@ -36,6 +36,30 @@ const _pins = {
   ],
 };
 
+// Executable hashes derived from the verified release archives. These also
+// preserve existing beta 14 installs without copying or trusting an old folder.
+const _previousToolHashes = {
+  'linux': {
+    'ffmpeg':
+        '3a5e15415eb9968db621b7575f8ad8b808f4734ab583b1ede6d9aa553223e1a6',
+    'ffprobe':
+        '8346bda3169f36a1e7b00ba68b291ed0b5673087789b3e33d71942f24c88f6bc',
+    'yt-dlp':
+        '249ddb058234276bc449b9cd9492aad9f133bda5923c61a9e39983ae114ef17d',
+    'deno': '368bca08999e02c6911b8f248167b582276b1f547db5712b6e736d7eda1dbda7',
+  },
+  'windows': {
+    'ffmpeg':
+        '3bd364dd830beeeb8e3f296ef67103af0caa47f4769d432ad518280095216d4e',
+    'ffprobe':
+        'e3095215cdc7f6300f59114be35a731a1977bf7db911b21466257cb837325a48',
+    'yt-dlp':
+        '622ed48023cac1daa52a3bf3a6ac38f03514de214b5f0fa069389fd0f6d17e5c',
+    'deno': '924397800533d3eb0ed0c889b20ad70e18b970d93acd8135bc043f425e528266',
+  },
+};
+const _previousVersions = ['8.1.4', '2026.11.23', '2.9.8'];
+
 class ToolInstallControl {
   ToolInstallControl({this.onProgress});
 
@@ -183,6 +207,21 @@ class ToolManager {
       installedVersion(group) != null &&
       installedVersion(group) != versions[group];
 
+  String? _previousPath(String name, int group) {
+    final folder =
+        '${root.path}/${tools[group].first}-${_previousVersions[group]}';
+    final path = '$folder/$name$suffix';
+    if (!supported ||
+        FileSystemEntity.typeSync(root.path, followLinks: false) !=
+            FileSystemEntityType.directory ||
+        FileSystemEntity.typeSync(folder, followLinks: false) !=
+            FileSystemEntityType.directory ||
+        FileSystemEntity.typeSync(path, followLinks: false) !=
+            FileSystemEntityType.file)
+      return null;
+    return path;
+  }
+
   String? locate(String name) {
     final leased = Zone.current[_pathsKey] as Map<String, String?>?;
     if (leased?.containsKey(name) == true) return leased![name];
@@ -190,6 +229,8 @@ class ToolManager {
     if (group < 0) return null;
     final managed = _managed(group);
     if (managed != null) return '${managed.folder.path}/$name$suffix';
+    final previous = _previousPath(name, group);
+    if (previous != null) return previous;
     final legacy = File(
       '${File(Platform.resolvedExecutable).parent.path}/audio-tools/$name$suffix',
     );
@@ -214,7 +255,18 @@ class ToolManager {
           paths[name] = locate(name);
         }
         final managed = _managed(group);
-        if (managed == null) continue;
+        if (managed == null) {
+          for (final name in tools[group]) {
+            final previous = _previousPath(name, group);
+            if (previous != null && previous == paths[name]) {
+              await verifyChecksum(
+                File(previous),
+                _previousToolHashes[Platform.operatingSystem]![name]!,
+              );
+            }
+          }
+          continue;
+        }
         for (final entry in managed.hashes.entries) {
           await verifyChecksum(
             File('${managed.folder.path}/${entry.key}$suffix'),
