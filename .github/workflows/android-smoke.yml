@@ -31,7 +31,8 @@ jobs:
           sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           tools=$(find "$sdk/cmdline-tools" -type f -name sdkmanager -print -quit)
           test -n "$tools"
-          export PATH="$(dirname "$tools"):$sdk/emulator:$sdk/platform-tools:$PATH"
+          PATH="$(dirname "$tools"):$sdk/emulator:$sdk/platform-tools:$PATH"
+          export PATH
           printf '%s\n' "$sdk/platform-tools" >> "$GITHUB_PATH"
           image="system-images;android-35;google_apis;x86_64"
           sdkmanager --install "$image" emulator platform-tools
@@ -43,7 +44,7 @@ jobs:
           nohup "$sdk/emulator/emulator" -avd velocear -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -feature -Vulkan </dev/null > /tmp/velocear-emulator.log 2>&1 &
           emulator_pid=$!
           adb start-server
-          for attempt in {1..120}; do
+          for ((attempt = 1; attempt <= 120; attempt++)); do
             if ! kill -0 "$emulator_pid" 2>/dev/null; then break; fi
             if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then exit 0; fi
             sleep 2
