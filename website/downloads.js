@@ -140,6 +140,16 @@ async function loadRelease() {
     if (label) link.textContent = `${label} · ${bytes(asset.size)}`;
     link.hidden = false;
   }
+  const arm64 = release.assets.find((asset) =>
+    asset.name === 'Velocear-android-arm64.apk' &&
+    asset.browser_download_url.startsWith(origin + 'download/')
+  );
+  const arm64Link = document.getElementById('android-arm64-download');
+  if (arm64 && arm64Link) {
+    arm64Link.href = arm64.browser_download_url;
+    arm64Link.textContent = `Download smaller ARM64 APK · ${bytes(arm64.size)}`;
+    arm64Link.hidden = false;
+  }
   syncDeviceDownload();
   state.textContent = release.tag_name.replace('velocear-', '') + (release.prerelease ? ' · Preview release' : '');
   document.querySelector('#release-notes').href = origin + 'tag/' + encodeURIComponent(release.tag_name);

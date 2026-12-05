@@ -29,11 +29,38 @@ android {
         versionName = flutter.versionName
     }
 
+    val releaseStore = System.getenv("VELOCEAR_ANDROID_KEYSTORE")
+    val allowDebugRelease = System.getenv("VELOCEAR_ALLOW_DEBUG_SIGNING") == "true"
+    if (!releaseStore.isNullOrBlank()) {
+        signingConfigs.create("velocearRelease") {
+            storeFile = file(releaseStore)
+            storeType = "JKS"
+            storePassword = requireNotNull(System.getenv("VELOCEAR_ANDROID_STORE_PASSWORD"))
+            keyAlias = requireNotNull(System.getenv("VELOCEAR_ANDROID_KEY_ALIAS"))
+            keyPassword = requireNotNull(System.getenv("VELOCEAR_ANDROID_KEY_PASSWORD"))
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            if (!releaseStore.isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("velocearRelease")
+            } else if (allowDebugRelease) {
+                signingConfig = signingConfigs.getByName("debug")
+            }
+        }
+    }
+
+    // The Android plugin configures every build type even when Flutter only
+    // requests a debug APK. Enforce release credentials when a release task is
+    // actually in the task graph, while never assigning debug signing implicitly.
+    gradle.taskGraph.whenReady {
+        val releaseTasks = allTasks.filter { it.name.contains("Release") }
+        if (releaseTasks.isNotEmpty() && releaseStore.isNullOrBlank() && !allowDebugRelease) {
+            throw GradleException(
+                "Release signing requires VELOCEAR_ANDROID_KEYSTORE. " +
+                    "Debug signing is allowed only for explicitly marked preview builds."
+            )
         }
     }
 }

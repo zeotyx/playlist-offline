@@ -44,6 +44,16 @@ BeatGrid? estimateBeatGrid(List<double> onset, {int framesPerSecond = 50}) {
 }
 
 Future<BeatGrid?> analyzeBeatWindow(File file, double start) async {
+  try {
+    return await withAudioTools([0], () => _analyzeBeatWindow(file, start));
+  } on FormatException {
+    return null;
+  } on FileSystemException {
+    return null;
+  }
+}
+
+Future<BeatGrid?> _analyzeBeatWindow(File file, double start) async {
   if ((!Platform.isLinux && !Platform.isWindows) || !file.existsSync())
     return null;
   try {
@@ -73,7 +83,10 @@ Future<BeatGrid?> analyzeBeatWindow(File file, double start) async {
     try {
       code = await process.exitCode.timeout(const Duration(seconds: 8));
     } on TimeoutException {
-      process.kill();
+      process.kill(
+        Platform.isWindows ? ProcessSignal.sigterm : ProcessSignal.sigkill,
+      );
+      await process.exitCode;
       return null;
     }
     await Future.wait([output, errors]);

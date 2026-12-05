@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'desktop_audio_tools.dart';
+import 'capability_manager.dart';
 import 'tool_manager.dart';
 
 import 'package:audioplayers/audioplayers.dart';
@@ -32,7 +33,13 @@ Future<void> main() async {
   final folder = await getApplicationSupportDirectory();
   await folder.create(recursive: true);
   if (supportsDesktopAudioTools) {
-    desktopTools = ToolManager(Directory('${folder.path}/audio-tools'));
+    final manager = ToolManager(Directory('${folder.path}/audio-tools'));
+    desktopTools = manager;
+    try {
+      await manager.recoverInterruptedInstalls();
+    } on FileSystemException {
+      debugPrint('Optional tool staging could not be cleaned up.');
+    }
   }
   runApp(
     MaterialApp(
@@ -572,7 +579,9 @@ class _LibraryState extends State<Library> {
       !selectingTracks;
 
   Future<int?> tempoFor(Track track) {
-    if (desktopTools?.ready(0) != true) return Future.value();
+    if (!audioCapabilities.available(AudioCapability.tempoAnalysis)) {
+      return Future.value();
+    }
     final audio = file(track);
     final stat = audio.statSync();
     if (stat.type != FileSystemEntityType.file) return Future.value();
@@ -602,7 +611,8 @@ class _LibraryState extends State<Library> {
   int get transitionSeconds =>
       mixingQueue && crossfadeSeconds == 0 ? 6 : crossfadeSeconds;
   bool get alignMixBeats =>
-      desktopTools?.ready(0) == true && (mixingQueue || beatMix);
+      audioCapabilities.available(AudioCapability.tempoAnalysis) &&
+      (mixingQueue || beatMix);
   bool volumeLeveling = false;
   final trackGains = <String, Future<double>>{};
   double activeGain = 1;
@@ -611,7 +621,10 @@ class _LibraryState extends State<Library> {
   bool sleepExpired = false;
 
   Future<double> playbackGain(Track track) async {
-    if (!volumeLeveling || desktopTools?.ready(0) != true) return 1;
+    if (!volumeLeveling ||
+        !audioCapabilities.available(AudioCapability.volumeLeveling)) {
+      return 1;
+    }
     final audio = file(track);
     final stat = await audio.stat();
     final key = '${audio.path}:${stat.modified}:${stat.size}';
@@ -1161,11 +1174,94 @@ class _LibraryState extends State<Library> {
     }
   }
 
+  Widget _managedToolTile(BuildContext context, StateSetter update, int group) {
+    final manager = desktopTools;
+    final label = ToolManager.tools[group].join(' and ');
+    final version = manager?.installedVersion(group);
+    final ready = manager?.ready(group) == true;
+    final canUpdate = manager?.updateAvailable(group) == true;
+    return ListTile(
+      title: Text(label),
+      subtitle: Text(
+        version != null
+            ? 'Managed · $version'
+            : ready
+            ? 'Installed with the app'
+            : ToolManager.supported
+            ? 'Available · ${ToolManager.versions[group]}'
+            : 'Unavailable on this architecture',
+      ),
+      trailing: manager == null || !ToolManager.supported
+          ? null
+          : PopupMenuButton<String>(
+              tooltip: 'Manage $label',
+              itemBuilder: (_) => [
+                if (!ready)
+                  const PopupMenuItem(value: 'install', child: Text('Install')),
+                if (canUpdate)
+                  const PopupMenuItem(value: 'update', child: Text('Update')),
+                if (version != null)
+                  const PopupMenuItem(value: 'remove', child: Text('Remove')),
+              ],
+              onSelected: (action) async {
+                if (action == 'remove') {
+                  final confirmed = await showDialog<bool>(
+                    context: context,
+                    builder: (dialog) => AlertDialog(
+                      title: Text('Remove $label?'),
+                      content: const Text(
+                        'This removes the copy installed by Velocear. You can reinstall it here.',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(dialog, false),
+                          child: const Text('Cancel'),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(dialog, true),
+                          child: const Text('Remove'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (confirmed != true || !context.mounted) return;
+                  try {
+                    manager.remove(group);
+                  } catch (_) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'The tool could not be removed. Close any active audio jobs and try again.',
+                        ),
+                      ),
+                    );
+                  }
+                } else if (action == 'update') {
+                  if (toolPrompt != null) return;
+                  final pending = _installTools(label, manager, [
+                    group,
+                  ], updating: true);
+                  toolPrompt = pending;
+                  try {
+                    await pending;
+                  } finally {
+                    toolPrompt = null;
+                  }
+                } else {
+                  await requireTools(label, [group]);
+                }
+                if (context.mounted) update(() {});
+              },
+            ),
+    );
+  }
+
   Future<bool> _installTools(
     String feature,
     ToolManager manager,
-    List<int> missing,
-  ) async {
+    List<int> missing, {
+    bool updating = false,
+  }) async {
     final names = missing
         .map((group) => ToolManager.tools[group].first)
         .join(', ');
@@ -1178,9 +1274,13 @@ class _LibraryState extends State<Library> {
     final approved = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Install tools for $feature?'),
+        title: Text(
+          updating ? 'Update $feature?' : 'Install tools for $feature?',
+        ),
         content: Text(
-          'This feature needs $names to find or process audio. Download size: ${size.toStringAsFixed(1)} MB.',
+          updating
+              ? 'Install the verified update for $names. Download size: ${size.toStringAsFixed(1)} MB.'
+              : 'This feature needs $names to find or process audio. Download size: ${size.toStringAsFixed(1)} MB.',
         ),
         actions: [
           TextButton(
@@ -1196,29 +1296,49 @@ class _LibraryState extends State<Library> {
     );
     if (approved != true || !mounted) return false;
     final messenger = ScaffoldMessenger.of(context);
+    final status = ValueNotifier('Connecting to the tool download…');
+    final control = ToolInstallControl(
+      onProgress: (received, total) {
+        final downloaded = (received / 1000000).toStringAsFixed(1);
+        final size = total == null
+            ? ''
+            : ' / ${(total / 1000000).toStringAsFixed(1)}';
+        final next = total == received
+            ? 'Verifying and preparing the tool…'
+            : 'Downloading optional tools · $downloaded$size MB';
+        status.value = next;
+      },
+    );
     final progress = messenger.showSnackBar(
-      const SnackBar(
-        content: Text('Downloading and checking optional tools…'),
-        duration: Duration(hours: 1),
+      SnackBar(
+        content: ValueListenableBuilder<String>(
+          valueListenable: status,
+          builder: (_, text, _) => Text(text),
+        ),
+        duration: const Duration(hours: 1),
+        action: SnackBarAction(label: 'Cancel', onPressed: control.cancel),
       ),
     );
     try {
       for (final group in missing) {
-        await manager.install(group);
+        await manager.install(group, control: control);
       }
       return true;
-    } catch (error) {
+    } on ToolInstallCancelled {
+      return false;
+    } catch (_) {
       if (mounted)
         messenger.showSnackBar(
           SnackBar(
             content: Text(
-              'Tool installation failed. Retry in Settings. $error',
+              'Tool installation failed. Check your connection and free space, then retry in Settings.',
             ),
           ),
         );
       return false;
     } finally {
       progress.close();
+      status.dispose();
     }
   }
 
@@ -2141,31 +2261,8 @@ class _LibraryState extends State<Library> {
                     title: const Text('Optional audio tools'),
                     subtitle: const Text('Beat analysis and volume leveling'),
                     children: [
-                      for (final group in const [0])
-                        ListTile(
-                          title: Text(ToolManager.tools[group].join(' and ')),
-                          subtitle: Text(
-                            desktopTools?.ready(group) == true
-                                ? 'Installed'
-                                : ToolManager.supported
-                                ? 'Available to install · ${ToolManager.versions[group]}'
-                                : 'Unavailable on this architecture',
-                          ),
-                          trailing:
-                              desktopTools?.ready(group) != true &&
-                                  ToolManager.supported
-                              ? TextButton(
-                                  onPressed: () async {
-                                    await requireTools(
-                                      ToolManager.tools[group].first,
-                                      [group],
-                                    );
-                                    if (context.mounted) update(() {});
-                                  },
-                                  child: const Text('Install'),
-                                )
-                              : null,
-                        ),
+                      for (final group in const [0, 1, 2])
+                        _managedToolTile(context, update, group),
                     ],
                   ),
                 ),

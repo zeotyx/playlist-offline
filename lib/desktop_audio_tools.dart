@@ -1,8 +1,10 @@
 import 'dart:io';
 
+import 'capability_manager.dart';
 import 'tool_manager.dart';
 
 ToolManager? desktopTools;
+CapabilityManager get audioCapabilities => CapabilityManager(desktopTools);
 
 bool get supportsDesktopAudioTools => Platform.isLinux || Platform.isWindows;
 
@@ -16,3 +18,8 @@ String? bundledAudioTool(String name) {
 }
 
 String audioTool(String name) => bundledAudioTool(name) ?? name;
+
+Future<T> withAudioTools<T>(List<int> groups, Future<T> Function() work) {
+  final manager = desktopTools;
+  return manager == null ? work() : manager.use(groups, work);
+}

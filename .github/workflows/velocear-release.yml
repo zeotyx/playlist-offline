@@ -9,6 +9,11 @@ on:
         required: true
         default: false
         type: boolean
+      sign_android:
+        description: Sign and verify Android packages on a release tag without publishing
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: read
 
@@ -22,11 +27,17 @@ jobs:
   validate-release:
     name: Validate tag, app version, and changelog
     needs: checks
-    if: startsWith(github.ref, 'refs/tags/velocear-v')
+    if: startsWith(github.ref, 'refs/tags/velocear-v') || (github.event_name == 'workflow_dispatch' && inputs.publish == false)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Require a release tag for signed Android verification
+        if: github.event_name == 'workflow_dispatch' && inputs.sign_android == true && !startsWith(github.ref, 'refs/tags/velocear-v')
+        run: |
+          echo "::error::Signed Android verification requires a release tag."
+          exit 1
       - name: Validate release metadata
+        if: startsWith(github.ref, 'refs/tags/velocear-v')
         run: python3 tools/release_metadata.py "$GITHUB_REF_NAME"
 
   package:
@@ -107,11 +118,30 @@ jobs:
           mkdir -p dist
           cp build/PlaylistOffline.ipa dist/Velocear.ipa
           unzip -tq dist/Velocear.ipa
+      - name: Prepare Android release signing
+        if: matrix.platform == 'android' && startsWith(github.ref, 'refs/tags/velocear-v')
+        env:
+          VELOCEAR_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          VELOCEAR_ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          VELOCEAR_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          VELOCEAR_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          python3 tools/check_android_signing_env.py
+          umask 077
+          signing_file="$RUNNER_TEMP/velocear-release.keystore"
+          printf '%s' "$VELOCEAR_KEYSTORE_BASE64" | base64 --decode > "$signing_file"
+          test -s "$signing_file"
+          printf 'VELOCEAR_ANDROID_KEYSTORE=%s\n' "$signing_file" >> "$GITHUB_ENV"
       - name: Build Android APK
         if: matrix.platform == 'android'
         env:
           SPOTIFY_CLIENT_ID: ${{ vars.SPOTIFY_CLIENT_ID }}
           JAMENDO_CLIENT_ID: ${{ vars.JAMENDO_CLIENT_ID }}
+          VELOCEAR_ANDROID_STORE_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/velocear-v') && secrets.ANDROID_RELEASE_STORE_PASSWORD || '' }}
+          VELOCEAR_ANDROID_KEY_ALIAS: ${{ startsWith(github.ref, 'refs/tags/velocear-v') && secrets.ANDROID_RELEASE_KEY_ALIAS || '' }}
+          VELOCEAR_ANDROID_KEY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/velocear-v') && secrets.ANDROID_RELEASE_KEY_PASSWORD || '' }}
+          VELOCEAR_ALLOW_DEBUG_SIGNING: ${{ !startsWith(github.ref, 'refs/tags/velocear-v') && github.event_name == 'workflow_dispatch' && inputs.publish == false && inputs.sign_android == false && 'true' || 'false' }}
         run: |
           install -D tools/gradle-maven-mirror.gradle "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/velocear-maven-mirror.gradle"
           for attempt in 1 2 3; do
@@ -124,6 +154,40 @@ jobs:
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk dist/Velocear.apk
           unzip -tq dist/Velocear.apk
+          flutter build apk --release --target-platform android-arm64 --split-per-abi --dart-define="SPOTIFY_CLIENT_ID=$SPOTIFY_CLIENT_ID" --dart-define="JAMENDO_CLIENT_ID=$JAMENDO_CLIENT_ID"
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk dist/Velocear-android-arm64.apk
+          unzip -tq dist/Velocear-android-arm64.apk
+          python3 tools/check-android-arm64.py dist/Velocear.apk dist/Velocear-android-arm64.apk
+          sha256sum dist/Velocear.apk dist/Velocear-android-arm64.apk > dist/SHA256SUMS-android.txt
+      - name: Verify public APK signatures
+        if: matrix.platform == 'android' && startsWith(github.ref, 'refs/tags/velocear-v')
+        env:
+          ANDROID_APPROVED_FINGERPRINT: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
+          test -x "$apksigner"
+          python3 tools/verify_android_signatures.py \
+            --apksigner "$apksigner" \
+            --approved-fingerprint "$ANDROID_APPROVED_FINGERPRINT" \
+            dist/Velocear.apk dist/Velocear-android-arm64.apk
+      - name: Remove temporary signing key
+        if: always() && matrix.platform == 'android'
+        run: rm -f -- "$RUNNER_TEMP/velocear-release.keystore"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: matrix.platform == 'android'
+        with:
+          name: android-arm64
+          path: |
+            dist/Velocear-android-arm64.apk
+            dist/SHA256SUMS-android.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: matrix.platform == 'android'
+        with:
+          name: android-checksums
+          path: dist/SHA256SUMS-android.txt
+          if-no-files-found: error
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ${{ matrix.platform }}
@@ -131,12 +195,20 @@ jobs:
           if-no-files-found: error
   release:
     needs: package
-    if: github.event_name == 'workflow_dispatch' && inputs.publish == true
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == true && startsWith(github.ref, 'refs/tags/velocear-v')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Enforce Android migration gate before release publication
+        env:
+          ANDROID_APPROVED_FINGERPRINT: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
+          ANDROID_MIGRATION_APPROVED: ${{ vars.ANDROID_BETA14_MIGRATION_APPROVED }}
+        run: |
+          python3 tools/check_android_migration_gate.py \
+            --approved-fingerprint "$ANDROID_APPROVED_FINGERPRINT" \
+            --migration-approved "$ANDROID_MIGRATION_APPROVED"
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           path: dist
@@ -149,7 +221,7 @@ jobs:
         run: |
           python3 tools/release_metadata.py "$RELEASE_TAG" --write-notes build/release-notes.md
           cd dist
-          sha256sum Velocear-linux-x86_64.tar.gz Velocear-Setup.exe Velocear.ipa Velocear.apk > SHA256SUMS.txt
+          sha256sum Velocear-linux-x86_64.tar.gz Velocear-Setup.exe Velocear.ipa Velocear.apk Velocear-android-arm64.apk > SHA256SUMS.txt
           release_flags=()
           if [[ "$RELEASE_TAG" == *-* ]]; then release_flags+=(--prerelease); fi
-          gh release create "$RELEASE_TAG" --verify-tag "${release_flags[@]}" --title "Velocear ${RELEASE_TAG#velocear-}" --notes-file ../build/release-notes.md Velocear-linux-x86_64.tar.gz Velocear-Setup.exe Velocear.ipa Velocear.apk SHA256SUMS.txt
+          gh release create "$RELEASE_TAG" --verify-tag "${release_flags[@]}" --title "Velocear ${RELEASE_TAG#velocear-}" --notes-file ../build/release-notes.md Velocear-linux-x86_64.tar.gz Velocear-Setup.exe Velocear.ipa Velocear.apk Velocear-android-arm64.apk SHA256SUMS.txt

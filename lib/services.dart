@@ -812,6 +812,7 @@ abstract interface class AudioProvider {
 class ArchiveAudioProvider implements AudioProvider {
   const ArchiveAudioProvider({this.readJson = getJson});
   final ReadProviderJson readJson;
+  static final _metadataRequests = TransferQueue(4);
 
   @override
   Future<List<Match>> search(Track track, {bool streaming = false}) async {
@@ -851,7 +852,7 @@ class ArchiveAudioProvider implements AudioProvider {
     final results = await Future.wait(
       identifiers.map((id) async {
         try {
-          return await _archiveMatches(id, track);
+          return await _metadataRequests.run(() => _archiveMatches(id, track));
         } catch (_) {
           return <Match>[];
         }
@@ -1194,17 +1195,32 @@ class Catalogs {
       final timeout = const Duration(seconds: 25);
       var target = url;
       late http.StreamedResponse response;
-      for (var redirects = 0; ; redirects++) {
+      var attempts = 0;
+      var redirects = 0;
+      while (true) {
         if (transfers?.cancelled == true) throw const TransferCancelled();
         final request = http.Request('GET', target)..followRedirects = false;
         response = await transport.send(request).timeout(timeout);
+        if (const {429, 502, 503, 504}.contains(response.statusCode) &&
+            attempts < 2) {
+          final suggested = response.headers['retry-after'];
+          final seconds = suggested == null
+              ? 1 << attempts
+              : int.tryParse(suggested);
+          if (seconds != null && seconds >= 0 && seconds <= 10) {
+            await response.stream.listen(null).cancel();
+            await Future<void>.delayed(Duration(seconds: seconds));
+            attempts++;
+            continue;
+          }
+        }
         final location = response.headers['location'];
         if (!{301, 302, 303, 307, 308}.contains(response.statusCode) ||
             location == null)
           break;
         await response.stream.listen(null).cancel();
         target = target.resolve(location);
-        if (redirects >= 4 ||
+        if (++redirects > 4 ||
             target.scheme != 'https' ||
             target.host.isEmpty ||
             target.userInfo.isNotEmpty) {
@@ -1374,52 +1390,54 @@ Future<String?> downloadDesktopAudio(
       track.artist.trim().isEmpty)
     return null;
 
-  Future<String> runDownloader(List<String> arguments, Duration timeout) async {
-    final converter = bundledAudioTool('ffmpeg');
-    final runtime = bundledAudioTool('deno');
-    final process = await Process.start(audioTool('yt-dlp'), [
-      if (converter != null) ...['--ffmpeg-location', converter],
-      if (runtime != null) ...['--js-runtimes', 'deno:$runtime'],
-      '--ignore-config',
-      '--socket-timeout',
-      '10',
-      '--retries',
-      '1',
-      '--extractor-retries',
-      '1',
-      ...arguments,
-    ]);
-    final output = process.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .map((line) {
-          if (line.startsWith('VELOCEAR_PROGRESS:')) {
-            final percent = RegExp(r'([0-9]+(?:\.[0-9]+)?)%').firstMatch(line);
-            if (percent != null) {
-              final value = double.parse(percent[1]!).round();
-              onProgress?.call(value >= 100 ? null : value);
-            }
-          }
-          return '$line\n';
-        })
-        .join();
-    final errors = process.stderr.drain<void>();
-    try {
-      final code = await process.exitCode.timeout(timeout);
-      await errors;
-      if (code != 0)
-        throw Exception(
-          'The online audio source did not respond successfully.',
-        );
-      return await output;
-    } on TimeoutException {
-      process.kill(
-        Platform.isWindows ? ProcessSignal.sigterm : ProcessSignal.sigkill,
-      );
-      await process.exitCode;
-      throw Exception('The online audio request timed out.');
-    }
-  }
+  Future<String> runDownloader(List<String> arguments, Duration timeout) =>
+      withAudioTools([0, 1, 2], () async {
+        final converter = bundledAudioTool('ffmpeg');
+        final runtime = bundledAudioTool('deno');
+        final process = await Process.start(audioTool('yt-dlp'), [
+          if (converter != null) ...['--ffmpeg-location', converter],
+          if (runtime != null) ...['--js-runtimes', 'deno:$runtime'],
+          '--ignore-config',
+          '--socket-timeout',
+          '10',
+          '--retries',
+          '1',
+          '--extractor-retries',
+          '1',
+          ...arguments,
+        ]);
+        final output = process.stdout
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())
+            .map((line) {
+              if (line.startsWith('VELOCEAR_PROGRESS:')) {
+                final percent = RegExp(r'([0-9]+(?:\.[0-9]+)?)%')
+                    .firstMatch(line);
+                if (percent != null) {
+                  final value = double.parse(percent[1]!).round();
+                  onProgress?.call(value >= 100 ? null : value);
+                }
+              }
+              return '$line\n';
+            })
+            .join();
+        final errors = process.stderr.drain<void>();
+        try {
+          final code = await process.exitCode.timeout(timeout);
+          await errors;
+          if (code != 0)
+            throw Exception(
+              'The online audio source did not respond successfully.',
+            );
+          return await output;
+        } on TimeoutException {
+          process.kill(
+            Platform.isWindows ? ProcessSignal.sigterm : ProcessSignal.sigkill,
+          );
+          await process.exitCode;
+          throw Exception('The online audio request timed out.');
+        }
+      });
 
   String normalize(String value) => value
       .toLowerCase()
