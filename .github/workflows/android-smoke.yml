@@ -72,7 +72,7 @@ jobs:
           wait "$recorder" || true
           adb pull /sdcard/velocear.mp4 emulator-capture/velocear-android.mp4 || true
           adb shell pidof com.playlistoffline.playlist_offline
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: velocear-emulator
